@@ -50,11 +50,11 @@ import com.biglybt.ui.swt.components.BubbleTextBox.BubbleTextBoxChangeListener;
 import com.biglybt.ui.swt.debug.ObfuscateImage;
 import com.biglybt.ui.swt.debug.UIDebugGenerator;
 import com.biglybt.ui.swt.mainwindow.Colors;
-import com.biglybt.ui.swt.mainwindow.HSLColor;
 import com.biglybt.ui.swt.mdi.MdiEntrySWT;
 import com.biglybt.ui.swt.pif.UISWTView;
 import com.biglybt.ui.swt.pif.UISWTViewEvent;
 import com.biglybt.ui.swt.utils.*;
+import com.biglybt.ui.swt.views.columnsetup.TableColumnSetupWindow;
 import com.biglybt.ui.swt.views.table.*;
 import com.biglybt.ui.swt.views.table.impl.TableTooltips;
 import com.biglybt.ui.swt.views.table.impl.TableViewSWT_Common;
@@ -64,8 +64,7 @@ import com.biglybt.util.MapUtils;
 import com.biglybt.pif.download.Download;
 import com.biglybt.pif.download.DownloadTypeComplete;
 import com.biglybt.pif.download.DownloadTypeIncomplete;
-import com.biglybt.pif.ui.UIInputReceiver;
-import com.biglybt.pif.ui.UIInputReceiverListener;
+import com.biglybt.pif.ui.tables.TableCell;
 import com.biglybt.pif.ui.tables.TableRowMouseEvent;
 import com.biglybt.pif.ui.tables.TableRowMouseListener;
 import com.biglybt.pifimpl.local.ui.tables.TableContextMenuItemImpl;
@@ -89,9 +88,12 @@ public class TableViewPainted
 
 	private static final boolean DEBUG_WITH_SHELL = false;
 
-	public static final boolean DIRECT_DRAW = (Constants.isOSX
-			|| Constants.isUnix) && Utils.getDeviceZoom() != 100;
+	public static final boolean DIRECT_DRAW = (Constants.isOSX || Constants.isUnix) && Utils.getDeviceZoom() != 100;
 
+		// on later OSX (14+?) reducing GC creation causes the Library to fail to paint almost entirely...
+	
+	private static final boolean REDUCE_GC_CREATION = !Constants.isOSX;
+	
 	private static final boolean DEBUG_REDRAW_CLIP = false;
 
 	private static final boolean expand_enabled_default = COConfigurationManager.getBooleanParameter("Table.useTree");
@@ -101,6 +103,8 @@ public class TableViewPainted
 	public static final String MENUKEY_IS_HEADER = "isHeader";
 
 	public static final String MENUKEY_COLUMN = "column";
+	
+	public static final String TABLEKEY_LAST_AUTOSCROLL = "lastAutoScroll";
 
 	private Composite cTable;
 
@@ -141,8 +145,9 @@ public class TableViewPainted
 
 	private Color colorLine;
 
-	private Image canvasImage;
-
+	private Image	canvasImage;
+	private GC		canvasImageGC;
+	
 	private final String sDefaultSortOn;
 
 	private TableViewSWT_Common tvSWTCommon;
@@ -191,6 +196,13 @@ public class TableViewPainted
 	private DropTarget dropTarget;
 	private boolean destroying;
 	private int rowMinHeight;
+
+	private volatile boolean												selectionIsFromDrag;
+	
+		// SCLEnabler is used to defer content selection events during a drag-selection
+		// action until after the drag has completed
+	
+	private volatile SelectedContentManager.SelectedContentListenersEnabler SCLEnabler;
 
 	private class
 	RefreshTableRunnable
@@ -244,9 +256,13 @@ public class TableViewPainted
 							cTable.redraw();
 						}
 					} else {
-						if (canvasImage != null && !canvasImage.isDisposed()) {
+						if (canvasImage != null ) {
 							canvasImage.dispose();
 							canvasImage = null;
+						} 
+						if ( canvasImageGC != null ){
+							canvasImageGC.dispose();
+							canvasImageGC = null;
 						}
 						swt_calculateClientArea();
 					}
@@ -302,40 +318,122 @@ public class TableViewPainted
 
 		// Deselect rows if user clicks on a blank spot (a spot with no row)
 		tvSWTCommon = new TableViewSWT_Common(this) {
+			
+			private boolean			mouseDown;
+			private Point			mouseDownPos;
+			private TableRowCore	mouseDownRow;
+			private int				mouseDownLastY 	= -1;
+			private long			lastAutoScroll	= -1;
+			private MouseEvent		lastMouseMove;
+						
+			private Map<Integer,TableRowCore>	rowsMapCache = new HashMap<>();
+			private int							rowsMapCacheMut = -1;
+			
 			@Override
 			public void widgetSelected(SelectionEvent event) {
 				//updateSelectedRows(table.getSelection(), true);
 			}
+			
+			@Override
+			public void 
+			mouseExit(
+				MouseEvent e)
+			{
+				super.mouseExit(e);
+				
+				if ( SCLEnabler != null ){
+					
+					SCLEnabler.setEnabled();
+					
+					if (tvTabsCommon != null ){
+						
+						tvTabsCommon.triggerTabViewsDataSourceChanged(TableViewPainted.this);
+					}
+					
+					SCLEnabler = null;
+				}
+			}
+			
 
 			@Override
-			public void mouseUp(TableRowCore clickedRow, TableCellCore cell, int button,
-                                int stateMask) {
+			public void 
+			mouseUp(
+				TableRowCore	clickedRow, 
+				TableCellCore	cell, 
+				int				button,
+                int				stateMask ) 
+			{
 				super.mouseUp(clickedRow, cell, button, stateMask);
 
+				mouseDown		= false;
+				mouseDownRow	= null;
+				
+				rowsMapCache.clear();
+				rowsMapCacheMut = -1;
+				
+				if ( SCLEnabler != null ){
+					
+					SCLEnabler.setEnabled();
+					
+					if ( tvTabsCommon != null ){
+						
+						tvTabsCommon.triggerTabViewsDataSourceChanged(TableViewPainted.this);
+					}
+					
+					SCLEnabler = null;
+				}
+				
 				if (clickedRow == null) {
 					return;
 				}
 				if (button == 1) {
-  				int keyboardModifier = (stateMask & SWT.MODIFIER_MASK);
-  				if ((keyboardModifier & SWT.SHIFT) != 0) {
-  					// select from focus to row
-  					selectRowsTo(clickedRow);
-  					return;
-  				} else if (keyboardModifier == 0) {
-  					setSelectedRows(new TableRowCore[] {
-  						clickedRow
-  					});
-  					return;
-  				}
+					int keyboardModifier = (stateMask & SWT.MODIFIER_MASK);
+					if ((keyboardModifier & SWT.SHIFT) != 0) {
+						// select from focus to row
+						selectRowsTo(clickedRow);
+						return;
+					} else if (keyboardModifier == 0) {
+						setSelectedRows(new TableRowCore[] {
+								clickedRow
+						});
+						return;
+					}
 				}
 			}
 
 			@Override
+			public void mouseDown(MouseEvent e) {
+				super.mouseDown(e);
+				
+				mouseDownPos = new Point( e.x, e.y );
+			}
+			
+			@Override
 			public void mouseDown(TableRowSWT clickedRow, TableCellCore cell, int button,
 					int stateMask) {
+				
+				mouseDown		= true;
+				mouseDownRow	= clickedRow;
+				
 				if (clickedRow == null) {
 					return;
 				}
+				
+				if ( isSelected(clickedRow) && getSelectedRowsSize() > 1 && !selectionIsFromDrag ){
+					
+						// if there's an existing selection and it has been clicked on
+						// then prevent right-click drag-select from kicking in
+					
+					mouseDownRow = null;
+				}
+				
+					// fuck everything apart from Windows 
+				
+				if ( !Constants.isWindows ){
+					
+					mouseDownRow = null;
+				}
+				
 				int keyboardModifier = (stateMask & SWT.MODIFIER_MASK);
 				if (button == 1) {
   				if ((keyboardModifier & SWT.MOD1) != 0) {
@@ -355,8 +453,203 @@ public class TableViewPainted
 						clickedRow
 					});
 				}
+				
+				if ( mouseDownRow != null ){
+					
+					SCLEnabler = SelectedContentManager.disableSelectedContentListeners();
+				}
 			}
 
+			@Override
+			public void 
+			mouseMove(
+				MouseEvent e )
+			{
+				super.mouseMove(e);
+								
+				lastMouseMove = e;
+					
+				if ( mouseDown && mouseDownRow != null && ( e.stateMask & SWT.BUTTON3 ) != 0 ){
+					
+					if ( mouseDownPos != null ){
+						
+							// don't trigger any behaviour until sufficient movement detected
+						
+						int h = mouseDownRow.getHeight();
+						
+						if ( 	Math.abs( e.y - mouseDownPos.y ) >= h/2 ||
+								Math.abs( e.x - mouseDownPos.x ) >= h ){
+					
+							mouseDownPos 	= null;
+							mouseDownLastY	= -1;
+							lastAutoScroll	= -1;
+																
+							TimerEventPeriodic[] ev = { null };
+							
+							ev[0] =
+								SimpleTimer.addPeriodicEvent(
+									"autoscroll", 100, (x)->{
+										
+										Utils.execSWTThread(()->{
+											if ( !mouseDown ){
+												
+												ev[0].cancel();
+												
+												return;
+											}
+
+											mouseMove( lastMouseMove );
+										});
+									});
+							
+						}else{
+							
+							return;
+						}
+					}
+					
+					try{
+						int mut = mutationCount.get();
+						
+						if ( mut != rowsMapCacheMut ){
+													
+							rowsMapCacheMut = mut;
+							
+							rowsMapCache.clear();
+							
+							TableRowCore[] rows = getRowsAndSubRows( false );
+							
+							for ( TableRowCore v: rows ){
+																
+								rowsMapCache.put( v.getVisibleRowIndex(), v );
+							}
+						}
+						
+						int y = e.y;
+						
+						if ( y < 0 ){
+							
+							y = 0;
+							
+						}else if ( y >= clientArea.height ){
+							
+							y = clientArea.height-1;
+						}
+						
+						TableRowSWT row = getTableRow(e.x, y, true);
+						
+						if ( row != null ){
+												
+							int start	= mouseDownRow.getVisibleRowIndex();
+							int end		= row.getVisibleRowIndex();
+							
+							int num;
+							int selDir;
+							
+							if ( end >= start ){
+								
+								num		= end - start + 1;
+								selDir	= 1;
+								
+							}else{
+								
+								num		= start - end + 1;
+								selDir	= -1;
+							}
+							
+							if ( num > 0 ){
+								
+								int pos = start;
+								
+								TableRowCore[] newRows = new TableRowCore[num];
+								
+								for ( int i=0;i<num;i++){
+									
+									newRows[i] = rowsMapCache.get(pos );
+									
+									pos += selDir;
+								}
+								
+								TableRowCore[] oldRows = getSelectedRows();
+														
+								if ( oldRows.length != newRows.length ){
+									
+									setSelectedRows( newRows );
+									
+										// hack relies on uiSelectionChanged being called synchronously above
+										// otherwise we'd have to introduce a "selection initiator" and modify setSelectedRows and friends
+										// to track the fact that the selection was set by a drag operation
+									
+									selectionIsFromDrag = true;
+									
+								}else{
+									
+									for ( int i=0;i<oldRows.length;i++){
+										
+										if ( oldRows[i] != newRows[i] ){
+											
+											setSelectedRows( newRows );
+											
+											selectionIsFromDrag = true;
+											
+											break;
+										}
+									}
+								}
+									
+								long now = SystemTime.getMonotonousTime();
+								
+								if ( lastAutoScroll == -1 || now - lastAutoScroll >= 200 ){
+									
+									lastAutoScroll = now;
+								
+									int top;
+									int bot;
+									
+									TableRowCore[] vis = getVisibleRows();
+									
+									if ( vis.length > 1 ){
+										
+										top = vis[1].getVisibleRowIndex();
+										
+										bot = vis[vis.length-2].getVisibleRowIndex();
+										
+									}else{
+										
+										top = vis[0].getVisibleRowIndex();
+										
+										bot = vis[vis.length-1].getVisibleRowIndex();
+									}
+									
+									int mouseDir;
+									
+									if ( e.y == mouseDownLastY ){
+										
+										mouseDir = row.getVisibleRowIndex() <= top?-1:1;
+										
+									}else{
+										
+										mouseDir = (e.y >= mouseDownLastY )?1:-1;
+									}
+									
+									if (	( mouseDir == 1 && row.getVisibleRowIndex() >= bot ) ||
+											( mouseDir == -1 && row.getVisibleRowIndex() <= top )){
+										
+										lastAutoScroll = now;
+										
+										cTable.setData( TABLEKEY_LAST_AUTOSCROLL, now );
+										
+										scrollVertically( row.getHeight() * mouseDir );
+									}
+								}
+							}
+						}
+					}finally{
+						mouseDownLastY = e.y;
+					}
+				}
+			}
+			
 			@Override
 			public void keyPressed(KeyEvent event) {
 				if ( event.keyCode == SWT.ESC ){
@@ -797,32 +1090,50 @@ public class TableViewPainted
 	@Override
 	public void clipboardSelected() {
 		String sToClipboard = "";
-		TableColumnCore[] visibleColumns = getVisibleColumns();
-		for (int j = 0; j < visibleColumns.length; j++) {
-			if (j != 0) {
-				sToClipboard += "\t";
+		
+			// hack to just copy the "value" cell...
+		
+		if ( tableID.equals( TableColumnSetupWindow.TABLEID_ROW_DETAILS )){
+			
+			com.biglybt.pif.ui.tables.TableColumn val = getTableColumn( "TableColumnSample" );
+			
+			TableRowCore[] rows = getSelectedRows();
+			for (TableRowCore row : rows) {
+				TableCell cell = row.getTableCell(val);
+				
+				if (cell != null) {
+					sToClipboard += ( sToClipboard.isEmpty()?"":"\n") + cell.getClipboardText();
+				}
 			}
-			String title = MessageText.getString(visibleColumns[j].getTitleLanguageKey());
-			sToClipboard += title;
-		}
-
-		TableRowCore[] rows = getSelectedRows();
-		for (TableRowCore row : rows) {
-			sToClipboard += "\n";
-			TableRowPainted p_row = (TableRowPainted)row;
-			p_row.setShown( true, true );
-			p_row.refresh( true, true );
+		}else{
+			TableColumnCore[] visibleColumns = getVisibleColumns();
 			for (int j = 0; j < visibleColumns.length; j++) {
-				TableColumnCore column = visibleColumns[j];
 				if (j != 0) {
 					sToClipboard += "\t";
 				}
-				TableCellCore cell = row.getTableCellCore(column.getName());
-				if (cell != null) {
-					sToClipboard += cell.getClipboardText();
+				String title = MessageText.getString(visibleColumns[j].getTitleLanguageKey());
+				sToClipboard += title;
+			}
+	
+			TableRowCore[] rows = getSelectedRows();
+			for (TableRowCore row : rows) {
+				sToClipboard += "\n";
+				TableRowPainted p_row = (TableRowPainted)row;
+				p_row.setShown( true, true );
+				p_row.refresh( true, true );
+				for (int j = 0; j < visibleColumns.length; j++) {
+					TableColumnCore column = visibleColumns[j];
+					if (j != 0) {
+						sToClipboard += "\t";
+					}
+					TableCellCore cell = row.getTableCellCore(column.getName());
+					if (cell != null) {
+						sToClipboard += cell.getClipboardText();
+					}
 				}
 			}
 		}
+		
 		new Clipboard(getComposite().getDisplay()).setContents(new Object[] {
 			sToClipboard
 		}, new Transfer[] {
@@ -1557,6 +1868,7 @@ public class TableViewPainted
 
 		cTable.addMouseListener(tvSWTCommon);
 		cTable.addMouseMoveListener(tvSWTCommon);
+		cTable.addMouseTrackListener(tvSWTCommon);
 		cTable.addKeyListener(tvSWTCommon);
 		cTable.addMenuDetectListener(tvSWTCommon);
 		//composite.addSelectionListener(tvSWTCommon);
@@ -1583,6 +1895,33 @@ public class TableViewPainted
 			}
 		});
 
+		SelectedContentListener selectedContentListener = 
+			new SelectedContentListener() {
+				@Override
+				public void currentlySelectedContentChanged(
+						ISelectedContent[] currentContent, String viewID) {
+					if ( cTable == null || cTable.isDisposed()){
+						SelectedContentManager.removeCurrentlySelectedContentListener( this );
+					}else{
+						//redrawTable();
+						TableRowCore[] rows = getSelectedRows();
+						if ( rows.length > 100 ){
+							for (TableRowCore row : rows) {
+								row.invalidate();
+							}							
+							redrawTable();
+						}else{
+							for (TableRowCore row : rows) {
+								row.invalidate();
+								redrawRow((TableRowPainted) row, false);
+							}
+						}
+					}
+				}
+			};
+
+		SelectedContentManager.addCurrentlySelectedContentListener(selectedContentListener);
+	
 		cTable.addDisposeListener(new DisposeListener() {
 			@Override
 			public void widgetDisposed(DisposeEvent e) {
@@ -1590,27 +1929,14 @@ public class TableViewPainted
 					canvasImage.dispose();
 					canvasImage = null;
 				}
-			}
-		});
-
-
-		SelectedContentManager.addCurrentlySelectedContentListener(new SelectedContentListener() {
-			@Override
-			public void currentlySelectedContentChanged(
-					ISelectedContent[] currentContent, String viewID) {
-				if ( cTable == null || cTable.isDisposed()){
-					SelectedContentManager.removeCurrentlySelectedContentListener( this );
-				}else{
-					//redrawTable();
-					TableRowCore[] rows = getSelectedRows();
-					for (TableRowCore row : rows) {
-						row.invalidate();
-						redrawRow((TableRowPainted) row, false);
-					}
+				if ( canvasImageGC != null ){
+					canvasImageGC.dispose();
+					canvasImageGC = null;
 				}
+				SelectedContentManager.removeCurrentlySelectedContentListener( selectedContentListener );
 			}
 		});
-
+		
 		cTable.addFocusListener(new FocusListener() {
 			@Override
 			public void focusLost(FocusEvent e) {
@@ -1728,7 +2054,10 @@ public class TableViewPainted
 		//e.gc.drawLine(0, 0, cTable.getSize().x, canvasImage.getBounds().height);
 	}
 
-	protected void swt_paintCanvasImage(GC gc, Rectangle drawBounds) {
+	private void 
+	swt_paintCanvasImage(
+		GC gc, Rectangle drawBounds) 
+	{
 		if (cTable == null || cTable.isDisposed()) {
 			return;
 		}
@@ -1855,10 +2184,13 @@ public class TableViewPainted
 			gc.setAlpha(255);
 		}finally{
 			
+			Utils.setClipping(gc, null);
+			
 			lastMC = mut;
 		}
 	}
 
+	/*
 	private Color getColorLine() {
 		if (colorLine == null) {
 			colorLine = TablePaintedUtils.getColour(cTable.getDisplay(), SWT.COLOR_LIST_BACKGROUND);
@@ -1879,7 +2211,8 @@ public class TableViewPainted
 
 		return colorLine;
 	}
-
+	*/
+	
 	/* (non-Javadoc)
 	 * @see com.biglybt.ui.swt.views.table.TableViewSWT#obfuscatedImage(org.eclipse.swt.graphics.Image)
 	 */
@@ -2072,7 +2405,7 @@ public class TableViewPainted
 
 		filter.checker = filterCheck;
 
-		filter.checker.filterSet(filter.text);
+		filter.checker.filterSet(filter.text, filter.regex);
 		refilter();
 	}
 
@@ -2286,12 +2619,14 @@ public class TableViewPainted
 		if (Utils.isDisplayDisposed()) {
 			return;
 		}
-		Utils.execSWTThread( this::swt_visibleRowsChanged );
+		if ( !visibleRowChangeDisabled()){
+		
+			Utils.execSWTThread( this::swt_visibleRowsChanged );
+		}
 	}
 
 	private void swt_visibleRowsChanged() {
-		final List<TableRowSWT> newlyVisibleRows = new ArrayList<>();
-		final List<TableRowSWT> nowInVisibleRows;
+		
 		final ArrayList<TableRowSWT> rowsStayedVisibleButMoved = new ArrayList<>();
 		List<TableRowSWT> newVisibleRows;
 		if (isVisible()) {
@@ -2304,14 +2639,19 @@ public class TableViewPainted
 		} else {
 			newVisibleRows = Collections.emptyList();
 		}
-		nowInVisibleRows = new ArrayList<>(0);
+		final LinkedHashSet<TableRowSWT>	nowInVisibleRows;
+		
 		synchronized (visibleRows_sync) {
 			if (visibleRows != null) {
-				nowInVisibleRows.addAll(visibleRows);
+				nowInVisibleRows = new LinkedHashSet<>( visibleRows );
+			}else{
+				nowInVisibleRows = new LinkedHashSet<>();
 			}
 		}
 
-		LinkedHashSet<TableRowPainted> rows = new LinkedHashSet<>(newVisibleRows.size());
+		LinkedHashSet<TableRowPainted>	rows = new LinkedHashSet<>(newVisibleRows.size());
+		final List<TableRowSWT>			newlyVisibleRows = new ArrayList<>(newVisibleRows.size());
+
 		for (TableRowSWT row : newVisibleRows) {
 			rows.add((TableRowPainted) row);
 			boolean removed = nowInVisibleRows.remove(row);
@@ -2541,13 +2881,21 @@ public class TableViewPainted
 				if (visibleRows.size() > 0) {
 					if (canvasImage != null && !canvasImage.isDisposed() && !changedH) {
 
+							// if the vbar isn't visible then we can't say anything about how things might have moved
+						
+						boolean vBarVisible = vBar.isEnabled();
+						
 						int yDiff = oldClientArea.y - newClientArea.y;
-						if (Math.abs(yDiff) < clientArea.height) {
+						if (Math.abs(yDiff) < clientArea.height || !vBarVisible ){
 							boolean wasIn = in_swt_updateCanvasImage;
 							in_swt_updateCanvasImage = true;
+							GC gc = null;
 							try{
-								GC gc = new GC(canvasImage);
-								try{
+								gc = canvasImageGC;								
+								if ( gc == null ){								
+									gc = new GC( canvasImage );
+								}
+								if ( vBarVisible ){
 									Rectangle bounds = canvasImage.getBounds();
 									//System.out.println("moving y " + yDiff + ";cah=" + clientArea.height);
 									if (yDiff > 0) {
@@ -2559,7 +2907,6 @@ public class TableViewPainted
 											gc.copyArea(0, 0, bounds.width, bounds.height, 0, yDiff, false);
 										}
 										swt_paintCanvasImage(gc, new Rectangle(0, 0, 9999, yDiff));
-										Utils.setClipping(gc, (Rectangle) null);
 									} else {
 										// User scrolled down, move image up
 										if (Utils.isGTK3) {
@@ -2575,11 +2922,11 @@ public class TableViewPainted
 											h += row.getHeight();
 										}
 										swt_paintCanvasImage(gc, new Rectangle(0, bounds.height - h, 9999, h));
-										Utils.setClipping(gc, (Rectangle) null);
 									}
-								}finally{
-									gc.dispose();
+								}else{
+									swt_paintCanvasImage(gc, new Rectangle(0, 0, 9999, 9999));
 								}
+
 					  		if ( DEBUG_WITH_SHELL ){
 					  			forceDebugShellRefresh(null);
 					  		}
@@ -2592,7 +2939,11 @@ public class TableViewPainted
 								refreshTable = true;
 
 							}finally{
-
+								if ( canvasImageGC == null ){									
+									if ( gc != null ){
+										gc.dispose();
+									}
+								}
 								in_swt_updateCanvasImage = wasIn;
 							}
 
@@ -2615,75 +2966,127 @@ public class TableViewPainted
 		}
 
 		if (!DIRECT_DRAW) {
-  		Image newImage = canvasImage;
+	
+	  		//List<TableRowSWT> visibleRows = getVisibleRows();
+	  		int h = 0;
+	  		synchronized (visibleRows_sync) {
+	  			TableRowPainted lastRow = getLastVisibleRow();
+	  			if (lastRow != null) {
+	  				h = lastRow.getDrawOffset().y - clientArea.y + lastRow.getHeight();
+	  				if (h < clientArea.height && lastRow.isExpanded()) {
+	  					TableRowCore[] subRows = lastRow.getSubRowsWithNull();
+	  					for (TableRowCore subRow : subRows) {
+	  						if (subRow == null) {
+	  							continue;
+	  						}
+	  						TableRowPainted subRowP = (TableRowPainted) subRow;
+	
+	  						h += subRowP.getFullHeight();
+	  						if (h >= clientArea.height) {
+	  							break;
+	  						}
+	  					}
+	  				}
+	  			}
+	  		}
+	  		
+	  		if (h < clientArea.height) {
+	  			h = clientArea.height;
+	  		}
+	  		
+	  		int oldH;
+	  		int oldW;
+	  				
+	  		if ( canvasImage == null || canvasImage.isDisposed()){
+	  			
+	  			canvasImage = null;
+	  			
+	  			oldH = 0;
+	  			oldW = 0;
+	  			
+	  		}else{
+	  			
+	  	  		Rectangle bounds = canvasImage.getBounds();
+	  	  		
+	  			oldH = bounds.height;
+	  			oldW = bounds.width;
+	  		}
+	
+	  		Image newImage;
 
-  		//List<TableRowSWT> visibleRows = getVisibleRows();
-  		int h = 0;
-  		synchronized (visibleRows_sync) {
-  			TableRowPainted lastRow = getLastVisibleRow();
-  			if (lastRow != null) {
-  				h = lastRow.getDrawOffset().y - clientArea.y + lastRow.getHeight();
-  				if (h < clientArea.height && lastRow.isExpanded()) {
-  					TableRowCore[] subRows = lastRow.getSubRowsWithNull();
-  					for (TableRowCore subRow : subRows) {
-  						if (subRow == null) {
-  							continue;
-  						}
-  						TableRowPainted subRowP = (TableRowPainted) subRow;
-
-  						h += subRowP.getFullHeight();
-  						if (h >= clientArea.height) {
-  							break;
-  						}
-  					}
-  				}
-  			}
-  		}
-  		if (h < clientArea.height) {
-  			h = clientArea.height;
-  		}
-
-  		int oldH = canvasImage == null || canvasImage.isDisposed() ? 0
-  				: canvasImage.getBounds().height;
-  		int oldW = canvasImage == null || canvasImage.isDisposed() ? 0
-  				: canvasImage.getBounds().width;
-
-  		if (canvasImage == null || oldW != w || h > oldH) {
-  			//System.out.println("oldW=" + oldW + ";" + w+ ";h=" + h + ";" + oldH);
-  			if (h <= 0 || clientArea.width <= 0) {
-  				if (newImage != null) {
-  					newImage.dispose();
-				  }
-  				newImage = null;
-  			} else {
-  				newImage = new Image(shell.getDisplay(), w, h);
-  			}
-  		}
-  		boolean canvasChanged = (canvasImage != newImage);
-  		if (canvasChanged) {
-  			Image oldImage = canvasImage;
-  			canvasImage = newImage;
-
-  			if (oldImage != null && !oldImage.isDisposed()) {
-  				oldImage.dispose();
-  			}
-  		}
-
-
-
-  		// paint event will handle any changedX or changedW
-  		if (changedH || canvasChanged || refreshTable) {
-  			//System.out.println(changedX + ";cY=" + changedY + ";cH=" + changedH + ";cC=" + canvasChanged + ";rT=" + refreshTable);
-  			//System.out.println("Redraw " + Debug.getCompressedStackTrace());
-
-  			// run refreshTable on SWT (this) thread to ensure rows have been
-  			// refreshed for the updateCanvasImage call immediately after it
-  			__refreshTable(false);
-  			// refreshtable will call swt_updateCanvasImage for each visible row
-  			if (canvasChanged) {
-  				swt_updateCanvasImage(false);
-  			}
-  		}
+	  		if ( canvasImage == null || oldW != w || h > oldH) {
+	  			
+	  				//System.out.println("oldW=" + oldW + ";" + w+ ";h=" + h + ";" + oldH);
+	  			
+	  			if ( h <= 0 || clientArea.width <= 0 ){
+	  				
+	  				newImage = null;
+	  				
+	  			}else{
+	  				
+	  				newImage = new Image(shell.getDisplay(), w, h);
+	  			}
+	  		}else{
+	  			
+	  			newImage = canvasImage;
+	  		}
+	  		
+	  		boolean canvasChanged = canvasImage != newImage;
+	  		
+	  		if ( canvasChanged ){
+	  			
+	  			Image	oldImage	= canvasImage;
+	  			GC		oldGC		= canvasImageGC;
+	  			
+	  			canvasImage		= newImage;
+	  			
+	  			if ( canvasImage!= null ){
+	  			
+	  				if ( REDUCE_GC_CREATION ){
+	  				
+	  					canvasImageGC	= new GC( canvasImage );
+	  					
+	  						// without this we get occasional white background flashes when initialising
+	  						// the view
+	  					
+	  					if ( Utils.isDarkAppearanceNative()){
+	  					
+	  						canvasImageGC.setBackground(TablePaintedUtils.getColour(cTable.getDisplay(), SWT.COLOR_LIST_BACKGROUND));
+	  					
+	  						canvasImageGC.fillRectangle(canvasImage.getBounds());
+	  					}
+	  				}
+	  			}else{
+	  				
+	  				canvasImageGC = null;
+	  			}
+	
+	  			if ( oldImage != null ){
+	  				
+	  				oldImage.dispose();
+	  			}
+	  			
+	  			if ( oldGC != null ){
+	  				
+	  				oldGC.dispose();
+	  			}
+	  		}
+	
+	
+	
+	  		// paint event will handle any changedX or changedW
+	  		if (changedH || canvasChanged || refreshTable) {
+	  			//System.out.println(changedX + ";cY=" + changedY + ";cH=" + changedH + ";cC=" + canvasChanged + ";rT=" + refreshTable);
+	  			//System.out.println("Redraw " + Debug.getCompressedStackTrace());
+	
+	  			// run refreshTable on SWT (this) thread to ensure rows have been
+	  			// refreshed for the updateCanvasImage call immediately after it
+	  			__refreshTable(false);
+	  			// refreshtable will call swt_updateCanvasImage for each visible row
+	  			if (canvasChanged) {
+	  				swt_updateCanvasImage(false);
+	  			}
+	  		}
 		}
 
 		//		System.out.println("imgBounds = " + canvasImage.getBounds() + ";ca="
@@ -2704,8 +3107,10 @@ public class TableViewPainted
 			sCanvasImage.getShell().setSize(0, 0);
 			return;
 		}
-		Point size = sCanvasImage.getShell().computeSize(
-			canvasImage.getBounds().width, canvasImage.getBounds().height);
+		
+		Rectangle canvasBounds = canvasImage.getBounds();
+		
+		Point size = sCanvasImage.getShell().computeSize( canvasBounds.width, canvasBounds.height);
 		sCanvasImage.getShell().setSize(size);
 		if (bounds == null) {
 			sCanvasImage.redraw();
@@ -2748,10 +3153,30 @@ public class TableViewPainted
 					return;
 				}
 				//System.out.println("UpdateCanvasImage " + bounds + "; via " + Debug.getCompressedStackTrace());
-				GC gc = new GC(canvasImage);
-				swt_paintCanvasImage(gc, bounds);
-				gc.dispose();
-
+				
+				GC gc = null;
+				
+				try{
+					gc = canvasImageGC;
+					
+					if ( gc == null ){
+						
+						gc = new GC( canvasImage );
+					}
+					
+					swt_paintCanvasImage(gc, bounds);
+					
+				}finally{
+					
+					if ( canvasImageGC == null ){
+						
+						if ( gc != null ){
+							
+							gc.dispose();
+						}
+					}
+				}
+				
 				if (DEBUG_WITH_SHELL) {
 					forceDebugShellRefresh(bounds);
 				}
@@ -2804,7 +3229,7 @@ public class TableViewPainted
 				}
 			} else {
 				if (view != null) {
-					view.triggerEvent(UISWTViewEvent.TYPE_FOCUSLOST, null);
+					view.triggerEvent(UISWTViewEvent.TYPE_HIDDEN, null);
 				}
 			}
 		}
@@ -2840,7 +3265,10 @@ public class TableViewPainted
 	protected void swt_fixupSize() {
 		//debug("Set minSize to " + columnsWidth + "x" + totalHeight + ";ca=" + clientArea + ";" + Debug.getCompressedStackTrace());
 		boolean vBarValid = vBar != null && !vBar.isDisposed();
+		boolean vChanged = false;
+		int oldMax = -1;
 		if (vBarValid) {
+			oldMax = vBar.getMaximum();
 			int tableSize = clientArea.height;
 			int max = totalHeight;
 			if (max < tableSize) {
@@ -2848,13 +3276,13 @@ public class TableViewPainted
 				vBar.setEnabled(false);
 				vBar.setVisible(false);
 			} else {
-				if (!vBar.isVisible()) {
+				if (!vBar.isEnabled()) {
 					vBar.setVisible(true);
 					vBar.setEnabled(true);
 				}
 				if (vBar.getMaximum() != max) {
 					vBar.setMaximum(max);
-					swt_vBarChanged();
+					vChanged = true;
 				}
 				vBar.setThumb(tableSize);
 				vBar.setPageIncrement(tableSize);
@@ -2863,7 +3291,7 @@ public class TableViewPainted
 		if (hBar != null && !hBar.isDisposed()) {
 			int tableSize = cTable.getSize().x;
 			int max = columnsWidth;
-			if (vBarValid && vBar.isVisible() && getScrollbarsMode() == SWT.NONE) {
+			if (vBarValid && vBar.isEnabled() && getScrollbarsMode() == SWT.NONE) {
 				int vBarW = vBar.getSize().x;
 
 				max += vBarW;
@@ -2873,20 +3301,24 @@ public class TableViewPainted
 				hBar.setEnabled(false);
 				hBar.setVisible(false);
 			} else {
-				if (!hBar.isVisible()) {
+				if (!hBar.isEnabled()) {
 					hBar.setVisible(true);
 					hBar.setEnabled(true);
 				}
 				hBar.setValues(hBar.getSelection(), 0, max, tableSize, 50, tableSize);
 			}
-			if (vBarValid && hBar.isVisible()) {
+			if (vBarValid && hBar.isEnabled()) {
 				int hBarW = getScrollbarsMode() == SWT.NONE ? hBar.getSize().y : 0;
 
 				vBar.setThumb(clientArea.height - hBarW);
 				vBar.setMaximum(totalHeight - hBarW);
+				vChanged = true;
 				vBar.setPageIncrement(vBar.getPageIncrement() - hBarW);
 			}
-
+		}
+		
+		if ( vChanged && vBar.getMaximum() != oldMax ){
+			swt_vBarChanged();
 		}
 	}
 
@@ -3023,7 +3455,7 @@ public class TableViewPainted
 
 	@Override
 	public void triggerTabViewsDataSourceChanged() {
-		if (tvTabsCommon != null) {
+		if (tvTabsCommon != null && SCLEnabler == null ) {
 			tvTabsCommon.triggerTabViewsDataSourceChanged(this);
 		}
 	}
@@ -3036,17 +3468,34 @@ public class TableViewPainted
 	@Override
 	public void uiSelectionChanged(final TableRowCore[] newlySelectedRows,
 			final TableRowCore[] deselectedRows) {
+		
+		selectionIsFromDrag = false;
+		
 		//System.out.println("Redraw " + Debug.getCompressedStackTrace());
 		Utils.execSWTThread(new AERunnable() {
 			@Override
 			public void runSupport() {
-				for (TableRowCore row : deselectedRows) {
-					row.invalidate();
-					redrawRow((TableRowPainted) row, false);
+				if ( deselectedRows.length > 100 ){
+					for (TableRowCore row : deselectedRows) {
+						row.invalidate();
+					}
+					redrawTable();
+				}else{
+					for (TableRowCore row : deselectedRows) {
+						row.invalidate();
+						redrawRow((TableRowPainted) row, false);
+					}
 				}
-				for (TableRowCore row : newlySelectedRows) {
-					row.invalidate();
-					redrawRow((TableRowPainted) row, false);
+				if ( newlySelectedRows.length > 100 ){
+					for (TableRowCore row : newlySelectedRows) {
+						row.invalidate();
+					}
+					redrawTable();
+				}else{
+					for (TableRowCore row : newlySelectedRows) {
+						row.invalidate();
+						redrawRow((TableRowPainted) row, false);
+					}
 				}
 			}
 		});
@@ -3143,8 +3592,20 @@ public class TableViewPainted
 	
 						// If shell is not active, right clicking on a row will
 						// result in a MenuDetect, but not a MouseDown or MouseUp
-						if (!isSelected(row)) {
-							setSelectedRows(new TableRowCore[] { row });
+						
+						Long lastAS = (Long)cTable.getData( TABLEKEY_LAST_AUTOSCROLL );
+						
+						if ( lastAS != null && SystemTime.getMonotonousTime() - lastAS < 1000 ){
+							
+							// however, if we are right-drag-selecting with autoscroll then
+							// it is possible at the time the menu detect occurs the mouse
+							// is over a yet-to-be selected row and we don't want this code 
+							// kicking in and changing the selection
+						}else{
+						
+							if (!isSelected(row)) {
+								setSelectedRows(new TableRowCore[] { row });
+							}
 						}
 					}
 

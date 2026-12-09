@@ -203,6 +203,11 @@ public abstract class BaseMDI
 		if (entry == null) {
 			return null;
 		}
+		if (( entry instanceof BaseMdiEntry ) && !((BaseMdiEntry)entry).canClose( userInitiated )){
+		
+			return( null );
+		}
+		
 		return closeEntryByID(entry.getViewID(), userInitiated );
 	}
 	
@@ -233,7 +238,7 @@ public abstract class BaseMDI
 		}
 		
 		if (currentEntry == removedItem) {
-			setCurrentEntry(null);
+			setSelectedEntry(null);
 		}
 
 		removedItem.closeView( userInitiated );
@@ -294,15 +299,15 @@ public abstract class BaseMDI
 	                                                boolean closeable, String preferedAfterID);
 
 	@Override
-	public MdiEntrySWT getCurrentEntry() {
+	public MdiEntrySWT getSelectedEntry() {
 		if (isDisposed()) {
 			return null;
 		}
 		return currentEntry;
 	}
-
+	
 	protected void
-	setCurrentEntry(
+	setSelectedEntry(
 		MdiEntrySWT		entry )
 	{
 		currentEntry = entry;
@@ -539,6 +544,45 @@ public abstract class BaseMDI
 		}
 	}
 
+	private Map<String,VTIFactory> vti_factories = new HashMap<>();
+	
+	@Override
+	public void 
+	registerViewTitleInfoFactory(
+		String		id, 
+		VTIFactory	factory )
+	{
+		synchronized( vti_factories ){
+			
+			if ( vti_factories.put( id, factory ) != null ){
+				
+				Debug.out( "Already registered: " + id );
+			}
+		}
+	}
+	
+	@Override
+	public ViewTitleInfo 
+	createViewTitleInfo(
+		String			id, 
+		VTIMdiHelper	mdiEntry,
+		Object			ds)
+	{
+		synchronized( vti_factories ){
+			
+			VTIFactory fact = vti_factories.get( id );
+			
+			if ( fact != null ){
+				
+				return( fact.create(mdiEntry,ds));
+			}
+		}
+		
+		Debug.out( "No VTI factory for " + id );
+		
+		return( null );
+	}
+	
 	@Override
 	public boolean showEntryByID(String id) {
 		return loadEntryByID(id, true, false, null);
@@ -686,7 +730,7 @@ public abstract class BaseMDI
 
 	@Override
 	public void updateUI() {
-		MdiEntry currentEntry = getCurrentEntry();
+		MdiEntry currentEntry = getSelectedEntry();
 		if (currentEntry != null) {
 			currentEntry.updateUI( false );
 		}
@@ -754,6 +798,7 @@ public abstract class BaseMDI
 				builder = vi.getBuilder(getDataSourceType(), id);
 			}
 			if (builder != null) {
+				builder.setInitialDatasource(datasource);
 				mdiEntry = createEntry(builder, true);
 			}
 		}

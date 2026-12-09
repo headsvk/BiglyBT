@@ -40,6 +40,7 @@ import com.biglybt.core.tracker.client.TRTrackerAnnouncer;
 import com.biglybt.core.tracker.client.TRTrackerScraperResponse;
 import com.biglybt.core.util.FileUtil;
 import com.biglybt.core.util.IndentWriter;
+import com.biglybt.core.util.StringInterner.FileKey;
 import com.biglybt.pif.download.Download;
 import com.biglybt.pif.download.Download.SeedingRank;
 import com.biglybt.pif.download.DownloadAnnounceResult;
@@ -95,6 +96,8 @@ DownloadManager
 
 	public static final int EF_WAS_FORCE_START			= 0x01;
 	
+	public static final Object UD_KEY_START_REASON = Download.UD_KEY_START_REASON;
+	public static final Object UD_KEY_QUEUE_REASON = Download.UD_KEY_QUEUE_REASON;
 	public static final Object UD_KEY_STOP_REASON = Download.UD_KEY_STOP_REASON;
 	
 	public void
@@ -194,11 +197,25 @@ DownloadManager
         boolean remove_data );
 
     public void
+    setStartReason(
+    	String	reason );
+    
+    public String
+    getStartReason();
+    
+    public void
     setStopReason(
     	String	reason );
     
     public String
     getStopReason();
+    
+    public void
+    setQueueReason(
+    	String	reason );
+    
+    public String
+    getQueueReason();
     
     /**
      * As above but definitely indicates that the stop is for removal (if for_removal is true) and therefore that any removal specific actions
@@ -353,6 +370,9 @@ DownloadManager
     public File
     getSaveLocation();
 
+    public FileKey
+    getSaveLocationFileKey();
+    
 		/**
 		 * @deprecated Use setTorrentSaveDir(FileUtil.newFile(sPath), false)
 		 * @implNote Remove once xmwebui stops using this method
@@ -432,10 +452,24 @@ DownloadManager
      * @return Whether all the non-skipped (non-DND) files exist
      */
 
+    public default boolean
+    filesExist(
+    	boolean		expected_to_be_allocated )
+    {
+    	return( filesExist( expected_to_be_allocated, false ));
+    }
+    
     public boolean
     filesExist(
-    	boolean	expected_to_be_allocated );
+    	boolean		expected_to_be_allocated,
+    	boolean		test_only );
 
+    public default boolean
+    isMetadataDownload()
+    {
+    	return( getDownloadState().getFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD ));
+    }
+    
     /**
      * Download must be stopped - used at start-of-day to recover error state
      * @param errorType
@@ -623,10 +657,19 @@ DownloadManager
 
         throws DownloadManagerException;
 
+    /**
+     * 
+     * @param parent_dir
+     * @param selected_files	files to copy, null->all
+     * @param progress
+     * @throws DownloadManagerException
+     */
+    
     public void
     copyDataFiles(
-    	File				parent_dir,
-    	ProgressCallback	progress )
+    	File						parent_dir,
+    	List<DiskManagerFileInfo>	selected_files,
+    	ProgressCallback			progress )
 
     	throws DownloadManagerException;
 
@@ -900,7 +943,24 @@ DownloadManager
     canExportDownload();
     
     public void
-    exportDownload( File parent_dir ) throws DownloadManagerException;
+    exportDownload( 
+    	File parent_dir ) 
+    		
+    	throws DownloadManagerException;
+    
+    /**
+     * Copys the complete files, ignores incomplete files
+     * @param parent_dir
+     * @param files
+     * @throws DownloadManagerException
+     */
+    
+    public void
+    exportFiles( 
+    	File						parent_dir,
+    	List<DiskManagerFileInfo>	files )
+    			
+    	throws DownloadManagerException;
     
     public default void
     fireGlobalManagerEvent(
@@ -913,15 +973,6 @@ DownloadManager
     fireGlobalManagerEvent(
     	int		event_type,
     	Object	event_data );
-
-		/**
-		 * Sets the priority for an array for files
-		 *
-		 * @param fileInfos
-		 * @param type
-		 * @since 5.6.2.1
-		 */
-	public void setFilePriorities(DiskManagerFileInfo[] fileInfos, int type);
 
 	public void
 	requestAttention();

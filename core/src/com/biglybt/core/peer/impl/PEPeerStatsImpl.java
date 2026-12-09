@@ -30,6 +30,7 @@ import com.biglybt.core.peer.PEPeer;
 import com.biglybt.core.peer.PEPeerStats;
 import com.biglybt.core.util.Average;
 import com.biglybt.core.util.SystemTime;
+import com.biglybt.pif.network.Connection;
 import com.biglybt.pifimpl.local.network.ConnectionImpl;
 
 public class
@@ -83,26 +84,26 @@ PEPeerStatsImpl
 	}
 
     @Override
-    public void dataBytesSent(int num_bytes ) {
+    public void dataBytesSent(long num_bytes ) {
       total_data_bytes_sent += num_bytes;
       data_send_speed.addValue( num_bytes );
     }
 
     @Override
-    public void protocolBytesSent(int num_bytes ) {
+    public void protocolBytesSent(long num_bytes ) {
       total_protocol_bytes_sent += num_bytes;
       protocol_send_speed.addValue( num_bytes );
     }
 
     @Override
-    public void dataBytesReceived(int num_bytes ) {
+    public void dataBytesReceived(long num_bytes ) {
       total_data_bytes_received += num_bytes;
       data_receive_speed.addValue( num_bytes );
       receive_speed_for_choking.addValue( num_bytes );
     }
 
     @Override
-    public void protocolBytesReceived(int num_bytes ) {
+    public void protocolBytesReceived(long num_bytes ) {
       total_protocol_bytes_received += num_bytes;
       protocol_receive_speed.addValue( num_bytes );
       //dont count protocol overhead towards a peer's choke/unchoke value, only piece data
@@ -246,12 +247,18 @@ PEPeerStatsImpl
     public int getDownloadRateLimitBytesPerSecond(){return owner.getDownloadRateLimitBytesPerSecond();}
 
     @Override
-    public int
+    public long
     getPermittedBytesToSend()
     {
-    	return(NetworkManager.getSingleton().getRateHandler(
-    		((ConnectionImpl)owner.getPluginConnection()).getCoreConnection(),
-    		true ).getCurrentNumBytesAllowed()[0]);
+    	Connection plugin_con = owner.getPluginConnection();
+    	
+    	if ( plugin_con instanceof ConnectionImpl ){
+	    	return(NetworkManager.getSingleton().getRateHandler(
+	    		((ConnectionImpl)plugin_con).getCoreConnection(),
+	    		true ).getCurrentNumBytesAllowed()[0]);
+    	}else{
+    		return( Integer.MAX_VALUE );
+    	}
     }
 
     @Override
@@ -259,18 +266,28 @@ PEPeerStatsImpl
     permittedSendBytesUsed(
     	int num )
     {
-    	NetworkManager.getSingleton().getRateHandler(
-        	((ConnectionImpl)owner.getPluginConnection()).getCoreConnection(),
-        	true ).bytesProcessed( num, 0 );
+    	Connection plugin_con = owner.getPluginConnection();
+    	
+    	if ( plugin_con instanceof ConnectionImpl ){
+	    	NetworkManager.getSingleton().getRateHandler(
+	        	((ConnectionImpl)plugin_con).getCoreConnection(),
+	        	true ).bytesProcessed( num, 0 );
+    	}
     }
 
     @Override
-    public int
+    public long
     getPermittedBytesToReceive()
     {
-    	return(NetworkManager.getSingleton().getRateHandler(
-        	((ConnectionImpl)owner.getPluginConnection()).getCoreConnection(),
-        	false ).getCurrentNumBytesAllowed()[0]);
+    	Connection plugin_con = owner.getPluginConnection();
+    	
+    	if ( plugin_con instanceof ConnectionImpl ){
+	    	return(NetworkManager.getSingleton().getRateHandler(
+	        	((ConnectionImpl)plugin_con).getCoreConnection(),
+	        	false ).getCurrentNumBytesAllowed()[0]);
+    	}else{
+    		return( Integer.MAX_VALUE );
+    	}
     }
 
     @Override
@@ -278,8 +295,12 @@ PEPeerStatsImpl
     permittedReceiveBytesUsed(
     	int num )
     {
-       	NetworkManager.getSingleton().getRateHandler(
-        	((ConnectionImpl)owner.getPluginConnection()).getCoreConnection(),
-        	false ).bytesProcessed( num, 0 );
+    	Connection plugin_con = owner.getPluginConnection();
+    	
+    	if ( plugin_con instanceof ConnectionImpl ){
+	       	NetworkManager.getSingleton().getRateHandler(
+	        	((ConnectionImpl)plugin_con).getCoreConnection(),
+	        	false ).bytesProcessed( num, 0 );
+    	}
     }
 }

@@ -207,6 +207,13 @@ public interface TableView<DATASOURCETYPE>
 	void processDataSourceQueue();
 
 	/**
+	 * Process the queue of datasources to be added and removed
+	 *
+	 * @param refocusAfter If selected were in focus, ensure they remain in focus
+	 */
+	void processDataSourceQueue(boolean refocusAfter);
+
+	/**
 	 * @param bForceSort
 	 */
 	void refreshTable(boolean bForceSort);
@@ -231,19 +238,19 @@ public interface TableView<DATASOURCETYPE>
 	 *
 	 * @param runner Code to run for each row/datasource
 	 */
-	void runForAllRows(TableGroupRowRunner runner);
+	int runForAllRows(TableGroupRowRunner runner);
 
 	/** For every row source, run the code provided by the specified
 	 * parameter.
 	 *
 	 * @param runner Code to run for each row/datasource
 	 */
-	void runForAllRows(TableGroupRowVisibilityRunner runner);
+	int runForAllRows(TableGroupRowVisibilityRunner runner);
 
 	/**
 	 * @param runner
 	 */
-	void runForSelectedRows(TableGroupRowRunner runner);
+	int runForSelectedRows(TableGroupRowRunner runner);
 
 	/**
 	 * Does not fire off selection events
@@ -305,7 +312,10 @@ public interface TableView<DATASOURCETYPE>
 	 * @param dataSource
 	 * @return
 	 */
-	boolean dataSourceExists(DATASOURCETYPE dataSource);
+	boolean 
+	hasDataSourceBeenAdded(
+		DATASOURCETYPE	dataSource,
+		boolean			include_filtered );
 
 	/**
 	 * @return

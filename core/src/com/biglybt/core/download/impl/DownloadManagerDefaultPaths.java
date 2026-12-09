@@ -208,7 +208,7 @@ public class DownloadManagerDefaultPaths extends DownloadManagerMoveHandlerUtils
     		
     		File move_to = FileUtil.newFile( explicit_target );
     		
-    		if ( !move_to.exists()){
+    		if ( !FileUtil.exists( move_to )){
 
 				move_to.mkdirs();
 			}
@@ -259,11 +259,47 @@ public class DownloadManagerDefaultPaths extends DownloadManagerMoveHandlerUtils
 
 	    	if ( def_mi.target.getBoolean( "enabled", false ) ){
 	    		
-	    		source.setBoolean( "default dir", "Move Only When In Default Save Dir" );
+	    			// however if download is saved to a Tag "initial save location" then
+	    			// ignore default folder settings 
 	    		
-	    		source.setBoolean( "default subdir", SUBDIR_PARAM );
+	    		boolean ignore = false;
 	    		
+	    		List<File>	applicable_folders = 
+	        			TagUtils.getActiveInitialSaveLocationTagFolders( dm, (str)->logInfo( str, dm ));
+	    		
+	    		if ( !applicable_folders.isEmpty()){
+	    			
+	    			File sl = dm.getSaveLocation();
+	    			
+	    			if ( sl.isFile()){
+	    				
+	    				sl = sl.getParentFile();
+	    			}
+	    			
+	    			for ( File f: applicable_folders ){
+	    			
+	    				if ( FileUtil.isAncestorOf( f, sl )){
+	    					
+	    					ignore = true;
+	    					
+	    					logInfo( "Ignoring 'only if in default save dir' setting as download has Tag initial save-location", dm );
+	    					
+	    					break;
+	    				}
+	    			}
+	    		}
+	    		
+	    		if ( ignore ){
+	    			
+	    			source.setBoolean( "default dir", false );
+	    			
+	    		}else{
+	    			source.setBoolean( "default dir", "Move Only When In Default Save Dir" );
+	    		
+	    			source.setBoolean( "default subdir", SUBDIR_PARAM );
+	    		}
 	    	}else{
+	    		
 	    		source.setBoolean( "default dir", false );
 	    	}
 
@@ -350,7 +386,7 @@ public class DownloadManagerDefaultPaths extends DownloadManagerMoveHandlerUtils
 	
 		    			if ( move_to != null ){
 	
-		    				if ( !move_to.exists()){
+		    				if ( !FileUtil.exists( move_to )){
 	
 		    					move_to.mkdirs();
 		    				}
@@ -678,7 +714,7 @@ public class DownloadManagerDefaultPaths extends DownloadManagerMoveHandlerUtils
 		}
 
 		public boolean checkDefaultDir(File location, File[] default_dirs) {
-			location = FileUtil.canonise(location);
+			location = FileUtil.getCanonicalFile(location);
 			boolean subdir = this.getBoolean("default subdir", false);
 			for (int i=0; i<default_dirs.length; i++) {
 				if (subdir) {
@@ -811,7 +847,7 @@ public class DownloadManagerDefaultPaths extends DownloadManagerMoveHandlerUtils
 
 						torrent_target = temp;
 
-					}else if ( !temp.exists()){
+					}else if ( !FileUtil.exists( temp )){
 
 						if ( temp.mkdirs()){
 

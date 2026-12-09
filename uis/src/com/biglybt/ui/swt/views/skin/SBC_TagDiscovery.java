@@ -23,6 +23,7 @@ package com.biglybt.ui.swt.views.skin;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import com.biglybt.core.Core;
 import com.biglybt.core.CoreFactory;
@@ -70,6 +71,7 @@ import com.biglybt.core.tag.*;
 import com.biglybt.ui.common.viewtitleinfo.ViewTitleInfo;
 import com.biglybt.ui.common.viewtitleinfo.ViewTitleInfo2;
 import com.biglybt.ui.mdi.MultipleDocumentInterface;
+import com.biglybt.ui.mdi.MultipleDocumentInterface.VTIMdiHelper;
 import com.biglybt.ui.swt.UIFunctionsManagerSWT;
 import com.biglybt.ui.swt.columns.tag.ColumnTagName;
 import com.biglybt.ui.swt.mdi.MultipleDocumentInterfaceSWT;
@@ -104,7 +106,7 @@ public class SBC_TagDiscovery
 
 	private Map<String, TagDiscovery> mapTagDiscoveries = new HashMap<>();
 
-	private MdiEntry entry;
+	private VTIMdiHelper entry;
 
 	private SWTSkinObjectText soTitle;
 
@@ -239,13 +241,13 @@ public class SBC_TagDiscovery
 	public void 
 	titleInfoLinked(
 		MultipleDocumentInterface 	mdi, 
-		MdiEntry 					mdiEntry)
+		VTIMdiHelper 				mdiEntry)
 	{
 		entry = mdiEntry;
 	}
 	
 	@Override
-	public MdiEntry
+	public VTIMdiHelper
 	getLinkedMdiEntry()
 	{
 		return( entry );
@@ -541,9 +543,10 @@ public class SBC_TagDiscovery
 
 			tv.setRowDefaultHeightEM(1);
 
-			table_parent = new Composite(control, SWT.BORDER);
-			table_parent.setLayoutData(Utils.getFilledFormData());
+			table_parent = Utils.createSkinnedComposite(control, SWT.BORDER, Utils.getFilledFormData());
+			
 			GridLayout layout = new GridLayout();
+			
 			layout.marginHeight = layout.marginWidth = layout.verticalSpacing = layout.horizontalSpacing = 0;
 			table_parent.setLayout(layout);
 
@@ -637,8 +640,45 @@ public class SBC_TagDiscovery
 
 	// @see TableViewFilterCheck#filterCheck(java.lang.Object, java.lang.String, boolean)
 	@Override
-	public boolean filterCheck(TagDiscovery ds, String filter, boolean regex, boolean confusable) {
-		return true;
-	}
+	public boolean 
+	filterCheck(
+		TagDiscovery	ds, 
+		String			filter, 
+		boolean			regex, 
+		boolean			confusable) 
+	{
+		if ( confusable ){
+			
+			return( false );
+		}
+				
+		String[] names = new String[]{ ds.getName(), ds.getTorrentName() };
+		
+		String s = regex ? filter : RegExUtil.splitAndQuote( filter, "\\s*[|;]\\s*" );
 
+		boolean	match_result = true;
+
+		if ( regex && s.startsWith( "!" )){
+
+			s = s.substring(1);
+
+			match_result = false;
+		}
+
+		Pattern pattern = RegExUtil.getCachedPattern( "tagsoverview:search", s, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE );
+
+		boolean bOurs = !match_result;
+
+		for ( String name: names ){
+			
+			if ( pattern.matcher( name ).find()){
+
+				bOurs = match_result;
+
+				break;
+			}
+		}
+		
+		return( bOurs );
+	}
 }

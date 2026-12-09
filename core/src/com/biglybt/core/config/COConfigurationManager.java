@@ -35,8 +35,8 @@ import com.biglybt.core.util.protocol.AzURLStreamHandlerFactory;
 public class
 COConfigurationManager
 {
-	public static final int CONFIG_DEFAULT_MIN_MAX_UPLOAD_SPEED			= 5;
-	public static final int CONFIG_DEFAULT_MAX_DOWNLOAD_SPEED			= 0;
+	public static final long CONFIG_DEFAULT_MIN_MAX_UPLOAD_SPEED		= 5;
+	public static final long CONFIG_DEFAULT_MAX_DOWNLOAD_SPEED			= 0;
 	public static final int	CONFIG_DEFAULT_MAX_CONNECTIONS_PER_TORRENT	= 50;
 	public static final int	CONFIG_DEFAULT_MAX_CONNECTIONS_GLOBAL		= 250;
 
@@ -52,11 +52,12 @@ COConfigurationManager
 	    CONFIG_CACHE_SIZE_MAX_MB = size;
 	}
 
-	public static final boolean	ENABLE_MULTIPLE_UDP_PORTS	= false;
+	public static final boolean	ENABLE_MULTIPLE_UDP_PORTS	= true;
 
 	public static final int	MAX_DATA_SOCKS_PROXIES = 3;
 	
 	private static boolean	pre_initialised;
+	private static boolean	pre_initialising;
 
 	public static synchronized void
 	preInitialise()
@@ -66,6 +67,8 @@ COConfigurationManager
 			pre_initialised	= true;
 
 			try{
+				pre_initialising = true;
+				
 				if ( System.getProperty(SystemProperties.SYSPROP_PORTABLE_ENABLE, "false" ).equalsIgnoreCase( "true" )){
 
 					try{
@@ -261,7 +264,14 @@ COConfigurationManager
 			}catch( Throwable e ){
 
 				e.printStackTrace();
+				
+			}finally{
+				
+				pre_initialising = false;
 			}
+		}else if ( pre_initialising ){
+			
+			new Exception( "Recursion during pre-init" ).printStackTrace();
 		}
 	}
 
@@ -749,6 +759,12 @@ COConfigurationManager
 	 String     parameter)
   {
        return ConfigurationManager.getInstance().doesParameterNonDefaultExist(parameter);
+  }
+  public static boolean
+  doesRGBParameterNonDefaultExist(
+	 String     parameter)
+  {
+       return ConfigurationManager.getInstance().doesRGBParameterNonDefaultExist(parameter);
   }
   public static void
   registerExternalDefaults(

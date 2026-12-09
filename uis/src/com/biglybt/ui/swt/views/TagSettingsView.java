@@ -22,6 +22,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.eclipse.swt.SWT;
@@ -29,6 +30,8 @@ import org.eclipse.swt.events.KeyEvent;
 import org.eclipse.swt.events.KeyListener;
 import org.eclipse.swt.events.ModifyEvent;
 import org.eclipse.swt.events.ModifyListener;
+import org.eclipse.swt.events.TraverseEvent;
+import org.eclipse.swt.events.TraverseListener;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.layout.*;
 import org.eclipse.swt.widgets.*;
@@ -43,6 +46,7 @@ import com.biglybt.core.util.DisplayFormatters;
 import com.biglybt.core.util.GeneralUtils;
 import com.biglybt.ui.swt.Messages;
 import com.biglybt.ui.swt.Utils;
+import com.biglybt.ui.swt.components.LinkArea;
 import com.biglybt.ui.swt.config.*;
 import com.biglybt.ui.swt.imageloader.ImageLoader;
 import com.biglybt.ui.swt.mainwindow.ClipboardCopy;
@@ -91,6 +95,7 @@ public class TagSettingsView
 		private IconSwtParameter tagIcon;
 
 		private BooleanSwtParameter viewInSideBar;
+		private BooleanSwtParameter hideWhenEmpty;
 
 		private BooleanSwtParameter isPublic;
 		
@@ -100,10 +105,12 @@ public class TagSettingsView
 		public BooleanSwtParameter boost;
 
 		public IntSwtParameter maxActiveDownloads;
+		public IntSwtParameter minActiveDownloadSpeed;
 		public IntSwtParameter maxActiveSeeders;
 		public BooleanSwtParameter activeLimitsStrict;
 
 		public BooleanSwtParameter firstPrioritySeeding;
+		public BooleanSwtParameter notFirstPrioritySeeding;
 
 		public FloatSwtParameter min_sr;
 
@@ -499,9 +506,10 @@ public class TagSettingsView
 
 			boolean 	hasVisibility 	= !hasCat;
 			
+			int cSection2Line1 = 0;
+			
 			if ( hasVisibility && !hasSwarm ){
-
-				
+			
 				// Field: Visible
 	
 				params.viewInSideBar = new BooleanSwtParameter(cSection2, "viewInSidebar",
@@ -529,8 +537,41 @@ public class TagSettingsView
 							}
 						});
 				gd = new GridData();
-				gd.horizontalSpan = allManual?1:4;
+				gd.horizontalSpan = 1;
+				cSection2Line1 +=gd.horizontalSpan;
+				
 				params.viewInSideBar.setLayoutData(gd);	
+				
+				// Field: Hide When Empty
+				
+				params.hideWhenEmpty = new BooleanSwtParameter(cSection2, "hideWhenEmpty",
+						"TagSettings.hideWhenEmpty", null,
+						new BooleanSwtParameter.ValueProcessor() {
+							@Override
+							public Boolean getValue(BooleanSwtParameter p) {
+								int isHideWhenEMpty = -1;
+								for (Tag tag : tags) {
+									isHideWhenEMpty = updateIntBoolean(tag.isHiddenWhenEmpty(), isHideWhenEMpty);
+								}
+								return isHideWhenEMpty == 2 ? null : (isHideWhenEMpty == 1);
+							}
+	
+							@Override
+							public boolean setValue(BooleanSwtParameter p, Boolean value) {
+								boolean changed = tags.length == 0;
+								for (Tag tag : tags) {
+									if (!tag.isHiddenWhenEmpty() == value) {
+										tag.setHiddenWhenEmpty(value);
+										changed = true;
+									}
+								}
+								return changed;
+							}
+						});
+				gd = new GridData();
+				gd.horizontalSpan = allManual?1:3;
+				cSection2Line1 += gd.horizontalSpan;
+				params.hideWhenEmpty.setLayoutData(gd);	
 			}
 			
 			if ( allManual ){
@@ -580,7 +621,7 @@ public class TagSettingsView
 							}
 						});
 				gd = new GridData();
-				gd.horizontalSpan = 3;
+				gd.horizontalSpan = 4-cSection2Line1;;
 				params.isFilter.setLayoutData(gd);
 			}
 			
@@ -1092,6 +1133,38 @@ public class TagSettingsView
 								});
 	
 						cols_used += 2;
+						
+						params.minActiveDownloadSpeed = new IntSwtParameter(gTransfer,
+								"tag.minActiveDownloadSpeed", "ConfigView.label.tag.min.active.speed", null, -1, Integer.MAX_VALUE,
+								new IntSwtParameter.ValueProcessor() {
+									@Override
+									public Integer getValue(IntSwtParameter p) {
+										int speed = rls[0].getMinActiveDownloadingSpeed();
+										if (numTags > 1) {
+											for (int i = 1; i < rls.length; i++) {
+												int nextLimit = rls[i].getMinActiveDownloadingSpeed();
+												if (nextLimit != speed) {
+													return -1;
+												}
+											}
+										}
+										return( speed<0?-1:speed);
+									}
+	
+									@Override
+									public boolean setValue(IntSwtParameter p, Integer value) {
+										if (value == null) {
+											return false;
+										}
+										int speed = value<0?-1:value;
+										for (TagFeatureRateLimit rl : rls) {
+											rl.setMinActiveDownloadingSpeed( speed );
+										}
+										return true;
+									}
+								});
+	
+						cols_used += 2;
 					}
 					
 					if (supportsMaxCDS){
@@ -1185,6 +1258,32 @@ public class TagSettingsView
 									for (TagFeatureRateLimit rl : rls) {
 										if (rl.getFirstPrioritySeeding() != value) {
 											rl.setFirstPrioritySeeding(value);
+											changed = true;
+										}
+									}
+									return changed;
+								}
+							});
+					cols_used += 2;
+					params.notFirstPrioritySeeding = new BooleanSwtParameter(gTransfer,
+							"tag.notFirstPrioritySeeding", "label.not.first.priority.seeding", null,
+							new BooleanSwtParameter.ValueProcessor() {
+								@Override
+								public Boolean getValue(BooleanSwtParameter p) {
+									int value = -1;
+									for (TagFeatureRateLimit rl : rls) {
+										value = updateIntBoolean(rl.getNotFirstPrioritySeeding(),
+												value);
+									}
+									return value == 2 ? null : value == 1;
+								}
+
+								@Override
+								public boolean setValue(BooleanSwtParameter p, Boolean value) {
+									boolean changed = rls.length == 0;
+									for (TagFeatureRateLimit rl : rls) {
+										if (rl.getNotFirstPrioritySeeding() != value) {
+											rl.setNotFirstPrioritySeeding(value);
 											changed = true;
 										}
 									}
@@ -1663,11 +1762,32 @@ public class TagSettingsView
 
 								params.constraints.selectAll();
 							}
+						}
+					});
+					
+					params.constraints.addModifyListener((e)->{
+						
+						String[] stringList = propConstraint.getStringList();
+						
+						if ( stringList.length > 0 ){
 							
-							params.constraints.setData("skipset", 1);
-							if (btnSaveConstraint != null && !btnSaveConstraint.isDisposed()) {
-								btnSaveConstraint.setEnabled(true);
-								btnResetConstraint.setEnabled(true);
+							String existing_text = stringList[0];
+								
+							if ( !existing_text.equals( params.constraints.getText())){
+								
+								params.constraints.setData("skipset", 1);
+								
+								if (btnSaveConstraint != null && !btnSaveConstraint.isDisposed()) {
+									btnSaveConstraint.setEnabled(true);
+									btnResetConstraint.setEnabled(true);
+								}
+							}else{
+								params.constraints.setData("skipset", null);
+								
+								if (btnSaveConstraint != null && !btnSaveConstraint.isDisposed()) {
+									btnSaveConstraint.setEnabled(false);
+									btnResetConstraint.setEnabled(false);
+								}
 							}
 						}
 					});
@@ -1820,20 +1940,11 @@ public class TagSettingsView
 					
 					params.constraintWeight.setEnabled( tag_dl != null );
 					
-					Link lblAboutConstraint = new Link(cConstraintOptions, SWT.WRAP);
-					lblAboutConstraint.setText(
-							MessageText.getString("tag.constraints.info"));
-					lblAboutConstraint.addListener(SWT.Selection, new Listener() {
-						@Override
-						public void handleEvent(Event event) {
-							if (event.text != null && (event.text.startsWith("http://")
-									|| event.text.startsWith("https://"))) {
-								Utils.launch(event.text);
-							}
-						}
-					});
-
-					ClipboardCopy.addCopyToClipMenu(lblAboutConstraint);
+					LinkArea lblAboutConstraint = new LinkArea(cConstraintOptions, SWT.NULL );
+					lblAboutConstraint.setNoFocus();
+					lblAboutConstraint.enableLinkCopy();
+					lblAboutConstraint.setBackground(cConstraintOptions.getBackground());
+					lblAboutConstraint.setText(	MessageText.getString("tag.constraints.info"));
 					
 					Composite cApplySort = new Composite(gConstraint, SWT.NULL);
 					cApplySort.setLayoutData(new GridData( GridData.FILL_HORIZONTAL));
@@ -2071,7 +2182,7 @@ public class TagSettingsView
 	{
 		private Button btnClear;
 
-		private Label lblValue;
+		private Text lblValue;
 
 		public folderOption(final Composite parent, String labelTextID) {
 			ImageLoader imageLoader = ImageLoader.getInstance();
@@ -2112,11 +2223,30 @@ public class TagSettingsView
 				}
 			});
 
-			lblValue = new Label(parent, SWT.WRAP);
+			lblValue = new Text(parent, SWT.WRAP | SWT.BORDER );
 			gd = Utils.getWrappableLabelGridData(1, GridData.FILL_HORIZONTAL);
 			gd.verticalAlignment = SWT.CENTER;
 			lblValue.setLayoutData(gd);
 
+			lblValue.addTraverseListener((e)->{
+				if (e.detail == SWT.TRAVERSE_TAB_NEXT) {
+					e.doit = true;
+				}
+			});
+						
+			lblValue.addListener(SWT.FocusOut,(ev)->{
+				String str = lblValue.getText().trim();
+				Utils.getOffOfSWTThread(()->{
+					if ( str.isEmpty()){
+						setFolder(null);
+					}else{
+						File f = new File( str );
+						//f.mkdirs();
+						setFolder( f );
+					}
+				});
+			});
+			
 			btnClear = new Button(parent, SWT.PUSH);
 			Messages.setLanguageText(btnClear, "Button.clear");
 			btnClear.addListener(SWT.Selection, new Listener() {
@@ -2129,10 +2259,15 @@ public class TagSettingsView
 
 		public void update() {
 			File folder = getFolder();
-			if (folder == null) {
-				Messages.setLanguageText(lblValue, "label.none.assigned");
-			} else {
-				lblValue.setText(folder.toString());
+			if (folder == null){
+				if ( !lblValue.getText().isEmpty()){
+					lblValue.setText("");
+				}
+			}else{
+				String str = folder.toString();
+				if ( !lblValue.getText().equals(str)){
+					lblValue.setText( str );
+				}
 			}
 			btnClear.setVisible(folder != null);
 		}
@@ -2185,6 +2320,9 @@ public class TagSettingsView
 
 		if (params.viewInSideBar != null) {
 			params.viewInSideBar.refreshControl();
+		}
+		if (params.hideWhenEmpty != null) {
+			params.hideWhenEmpty.refreshControl();
 		}
 
 		if (params.isPublic != null) {

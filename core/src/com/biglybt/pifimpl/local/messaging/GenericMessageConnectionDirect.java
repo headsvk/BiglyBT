@@ -551,14 +551,14 @@ GenericMessageConnectionDirect
 	    			@Override
 				    public void
 	    			protocolBytesReceived(
-	    				int byte_count )
+	    					long byte_count )
 	    			{
 	    			}
 
 	    			@Override
 				    public void
 	    			dataBytesReceived(
-	    				int byte_count )
+	    				long byte_count )
 	    			{
 	    			}
 
@@ -672,8 +672,12 @@ GenericMessageConnectionDirect
 
 		try{
 			connection.getOutgoingMessageQueue().addMessage(
-					new GenericMessage( msg_id, msg_desc, impl.getBuffer(), false ), false );
+					new GenericMessage( msg_id, msg_desc, impl.getBuffer( false ), false ), false );
 
+				// take ownership
+			
+			impl.getBuffer( true );
+			
 		}catch( Throwable e ){
 
 			throw( new MessageException( "send failed", e ));

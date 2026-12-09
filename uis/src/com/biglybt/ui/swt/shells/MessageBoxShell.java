@@ -47,7 +47,6 @@ import com.biglybt.ui.swt.imageloader.ImageLoader;
 import com.biglybt.ui.swt.mainwindow.ClipboardCopy;
 import com.biglybt.ui.swt.mainwindow.Colors;
 import com.biglybt.ui.swt.shells.GCStringPrinter.URLInfo;
-import com.biglybt.ui.swt.utils.ColorCache;
 
 /**
  * A messagebox that allows you config the button
@@ -65,6 +64,8 @@ public class MessageBoxShell
 	private final static int MIN_SIZE_Y_DEFAULT = 120;
 
 	private final static int MAX_SIZE_X_DEFAULT = 600;
+	
+	private final static int MAX_SIZE_Y_DEFAULT = -1;
 
 	private static final int MIN_BUTTON_SIZE = 70;
 
@@ -75,6 +76,7 @@ public class MessageBoxShell
 	private int min_size_x 	= MIN_SIZE_X_DEFAULT;
 	private int min_size_y 	= MIN_SIZE_Y_DEFAULT;
 	private int max_size_x	= MAX_SIZE_X_DEFAULT;
+	private int max_size_y	= MAX_SIZE_Y_DEFAULT;
 
 	private final String title;
 
@@ -118,6 +120,8 @@ public class MessageBoxShell
 
 	protected boolean isRemembered;
 
+	private String shellMetricsID;
+	
 	private boolean supportsApplyToAll;
 	private boolean	applyToAll;
 	
@@ -145,6 +149,8 @@ public class MessageBoxShell
 
 	private boolean	modal;
 
+	private int explicit_style;
+	
 	private static Map<String, MessageBoxShell> mapInstances = new HashMap<>(1);
 
 	public static void open(Shell parent, String title, String text,
@@ -377,6 +383,11 @@ public class MessageBoxShell
 
 		int	shell_style = SWT.DIALOG_TRIM | SWT.RESIZE;
 
+		if ( explicit_style != 0 ){
+			
+			shell_style |= explicit_style;
+		}
+		
 		if ( modal ){
 
 			shell_style |= SWT.APPLICATION_MODAL;
@@ -823,16 +834,19 @@ public class MessageBoxShell
 
 		shell.pack();
 		Point size = shell.getSize();
-		if (size.x < min_size_x) {
+		if (min_size_x > 0 && size.x < min_size_x) {
 			size.x = min_size_x;
 			shell.setSize(size);
-		} else if (size.x > max_size_x) {
+		} else if (max_size_x > 0 && size.x > max_size_x) {
 			size = shell.computeSize(max_size_x, SWT.DEFAULT);
 			shell.setSize(size);
 		}
 
-		if (size.y < min_size_y) {
+		if (min_size_y > 0 && size.y < min_size_y) {
 			size.y = min_size_y;
+			shell.setSize(size);
+		}else if ( max_size_y > 0 && size.y > max_size_y) {
+			size.y = max_size_y;
 			shell.setSize(size);
 		}
 
@@ -843,8 +857,21 @@ public class MessageBoxShell
 				centerRelativeToShell = cursorControl.getShell();
 			}
 		}
-		Utils.centerWindowRelativeTo(shell, centerRelativeToShell);
-
+		
+		boolean had_metrics = false;
+		
+		if ( shellMetricsID != null && !shellMetricsID.isEmpty()){
+			
+			had_metrics = Utils.hasShellMetricsConfig( shellMetricsID );
+			
+			Utils.linkShellMetricsToConfig(shell, shellMetricsID);
+		}
+		
+		if ( !had_metrics ){
+			Utils.centerWindowRelativeTo(shell, centerRelativeToShell);
+			Utils.verifyShellRect(shell, true);
+		}
+		
 		for (int i = 0; i < listeners.length; i++) {
 			listeners[i].skinAfterComponents(shell, this, relatedObjects);
 		}
@@ -906,7 +933,7 @@ public class MessageBoxShell
 					Rectangle area = canvas.getClientArea();
 					sp = new GCStringPrinter(e.gc, text, area, true, false, SWT.WRAP
 							| SWT.TOP);
-					sp.setUrlColor(e.gc.getDevice().getSystemColor(SWT.COLOR_LINK_FOREGROUND));
+					sp.setUrlColor(Utils.getLinkForegroundColor());
 					if (urlColor != null) {
 						sp.setUrlColor(urlColor);
 					}
@@ -953,6 +980,14 @@ public class MessageBoxShell
 	}
 
 	@Override
+	public void
+	setStyle(
+		int style)
+	{
+		explicit_style = style;
+	}
+	
+	@Override
 	public String getHtml() {
 		return html;
 	}
@@ -976,6 +1011,28 @@ public class MessageBoxShell
 		max_size_x	= width;
 		min_size_y	= height;
 	}
+	
+	public void
+	setSize(
+		int		min_width,
+		int		min_height,
+		int		max_width,
+		int		max_height )
+	{
+		if ( min_width > 0 ){
+			min_size_x	= min_width;
+		}
+		if ( min_height > 0 ){
+			min_size_y	= min_height;
+		}
+		if ( max_width > 0 ){
+			max_size_x	= max_width;
+		}
+		if ( max_height > 0 ){
+			max_size_y	= max_height;
+		}
+	}
+	
 	/**
 	 * @return the rememberID
 	 */
@@ -1170,6 +1227,13 @@ public class MessageBoxShell
 		this.rememberOnlyIfButtonPos = rememberOnlyIfButton;
 	}
 
+	public void
+	setShellMetricsID(
+		String		smID )
+	{
+		shellMetricsID = smID;
+	}
+	
 	public Color getUrlColor() {
 		return urlColor;
 	}

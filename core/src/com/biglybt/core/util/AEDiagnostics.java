@@ -123,9 +123,10 @@ AEDiagnostics
 	
 	protected static boolean	loggers_disabled;	// all these stupid vars.
 
-	private static final List<AEDiagnosticsEvidenceGenerator>		evidence_generators	= new ArrayList<>();
-	private static final Map<AEDiagnosticsEvidenceGenerator, Void>		weak_evidence_generators	= new WeakHashMap<>();
-
+	private static final List<AEDiagnosticsEvidenceGenerator>			evidence_generators			= new ArrayList<>();
+	private static final Map<AEDiagnosticsEvidenceGenerator, Integer>	weak_evidence_generators	= new WeakHashMap<>();
+	private static int	weg_next = 0;
+	
 	private static final AESemaphore	dump_check_done_sem = new AESemaphore( "dumpcheckcomplete" );
 
 	public static synchronized void
@@ -780,7 +781,7 @@ AEDiagnostics
 	{
 		synchronized( evidence_generators ){
 
-			weak_evidence_generators.put( gen, null );
+			weak_evidence_generators.put( gen, weg_next++ );
 		}
 	}
 
@@ -810,28 +811,43 @@ AEDiagnostics
 	{
 		IndentWriter	writer = new IndentWriter( _writer );
 
+		writer.println( "Current time: " + SystemTime.getCurrentTime() + ", mono time: " + SystemTime.getMonotonousTime() + "\n" );
+		
+		List<AEDiagnosticsEvidenceGenerator> 					gens;
+		List<Map.Entry<AEDiagnosticsEvidenceGenerator,Integer>> wgens;
+		
 		synchronized( evidence_generators ){
 
-			for (AEDiagnosticsEvidenceGenerator gen : evidence_generators) {
+			gens = new ArrayList<>( evidence_generators );
+			
+			wgens = new ArrayList<>( weak_evidence_generators.entrySet());
+		}
+		
+		for (AEDiagnosticsEvidenceGenerator gen : gens) {
 
-				try {
-					gen.generate(writer);
+			try {
+				gen.generate(writer);
 
-				} catch (Throwable e) {
+			} catch (Throwable e) {
 
-					e.printStackTrace(_writer);
-				}
+				e.printStackTrace(_writer);
 			}
+		}
+			
+		Collections.sort(
+			wgens,
+			(e1,e2)->{
+				return( e1.getValue() - e2.getValue());
+			});
+		
+		for (Map.Entry<AEDiagnosticsEvidenceGenerator,Integer> entry: wgens ) {
 
-			for (AEDiagnosticsEvidenceGenerator gen : weak_evidence_generators.keySet()) {
+			try {
+				entry.getKey().generate(writer);
 
-				try {
-					gen.generate(writer);
+			} catch (Throwable e) {
 
-				} catch (Throwable e) {
-
-					e.printStackTrace(_writer);
-				}
+				e.printStackTrace(_writer);
 			}
 		}
 

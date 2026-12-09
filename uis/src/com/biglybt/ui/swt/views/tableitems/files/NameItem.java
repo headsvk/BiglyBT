@@ -44,6 +44,7 @@ import com.biglybt.core.util.AsyncDispatcher;
 import com.biglybt.core.util.Constants;
 import com.biglybt.core.util.Debug;
 import com.biglybt.core.util.FileUtil;
+import com.biglybt.core.util.StringInterner.FileKey;
 import com.biglybt.ui.common.table.TableCellCore;
 import com.biglybt.ui.common.table.TableRowCore;
 import com.biglybt.ui.swt.ImageRepository;
@@ -107,9 +108,9 @@ public class NameItem extends CoreTableColumnSWT implements
 	final TableContextMenuItem menuItem;
 
 	/** Default Constructor */
-	public NameItem() {
+	public NameItem(String TableID) {
 		super("name", ALIGN_LEAD, POSITION_LAST, 300,
-				TableManager.TABLE_TORRENT_FILES);
+				TableID);
 		setObfuscation(true);
 		setInplaceEditorListener(this);
 		setType(TableColumn.TYPE_TEXT);
@@ -189,7 +190,7 @@ public class NameItem extends CoreTableColumnSWT implements
 	public void refresh(TableCell cell, boolean sortOnlyRefresh)
 	{
 		final DiskManagerFileInfo fileInfo = (DiskManagerFileInfo) cell.getDataSource();
-		String name = (fileInfo == null) ? "" : fileInfo.getFile(true).getName();
+		String name = (fileInfo == null) ? "" : fileInfo.getFileName(true);
 		if (name == null)
 			name = "";
 
@@ -398,15 +399,21 @@ public class NameItem extends CoreTableColumnSWT implements
 
 		if ( fileInfo != null ){
 			
-			File file = fileInfo.getFile(true);
+			FileKey fileKey = fileInfo.getFileKey(true);
 					
 			Object piCache = cell.getData( KEY_PATH_ICON );
 		
+			boolean file_complete = fileInfo.getDownloaded() == fileInfo.getLength();
+			
 			if ( piCache != null ){
 				
 				Object[] temp = (Object[])piCache;
 				
-				if ( FileUtil.areFilePathsIdentical((File)temp[0],file )){
+					// the icon a partial file resolves to isn't the one it will
+					// have once complete, so completion is part of the identity
+				
+				if ( 	FileUtil.areFilePathsIdentical(((FileKey)temp[0]).getFile(),fileKey.getFile()) &&
+						((Boolean)temp[2]) == file_complete ){
 					
 					imgThumbnail = (Image[])temp[1];
 				}
@@ -414,9 +421,28 @@ public class NameItem extends CoreTableColumnSWT implements
 			
 			if ( imgThumbnail == null ){
 			
-				imgThumbnail = new Image[]{ ImageRepository.getPathIcon(file.getPath(), cell.getHeight() > 32, false) };
+				ImageRepository.PathIcon pi = 
+					ImageRepository.getPathIcon(
+						fileKey.getFile().getPath(), true, cell.getHeight() > 32, false,
+						file_complete,
+						(result)->{
+							if ( result != null ){
+								cell.setData( KEY_PATH_ICON, new Object[]{ fileKey, new Image[]{ result.image }, file_complete });
+								cell.invalidate();
+								cell.redraw();
+							}
+						});
+				
+				imgThumbnail = new Image[]{ pi.image };
 		
-				cell.setData( KEY_PATH_ICON, new Object[]{ file, imgThumbnail });
+					// a placeholder is what we get when the lookup couldn't run;
+					// caching it here would leave the row showing it until the
+					// cell is rebuilt, as nothing comes back to replace it
+
+				if ( !pi.temporary ){
+					
+					cell.setData( KEY_PATH_ICON, new Object[]{ fileKey, imgThumbnail, file_complete });
+				}
 			}
 		}
 
@@ -815,8 +841,13 @@ public class NameItem extends CoreTableColumnSWT implements
 
 			
 			@Override
-			public void run(CoreOperation operation) {
+			public boolean 
+			runOperation(
+				CoreOperation operation) 
+			{
 				result[0] = fileInfo.setLink( target, false );
+				
+				return( true );
 			}
 
 			@Override

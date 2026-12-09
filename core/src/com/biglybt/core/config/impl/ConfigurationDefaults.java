@@ -87,6 +87,9 @@ public class ConfigurationDefaults {
 
 
   private final Hashtable parameter_verifiers	= new Hashtable();
+  
+  		// these shouldn't be here as SWT UI specific...
+  
 	public static final String CFG_TORRENTADD_OPENOPTIONS_MANY = "many";
 	public static final String CFG_TORRENTADD_OPENOPTIONS_ALWAYS = "always";
 	public static final String CFG_TORRENTADD_OPENOPTIONS_NEVER = "never";
@@ -163,7 +166,7 @@ public class ConfigurationDefaults {
     def.put("IPV4 Prefer Stack", FALSE );
     def.put(ConfigKeys.Connection.BCFG_IPV_4_IGNORE_NI_ADDRESSES, FALSE );
     def.put(ConfigKeys.Connection.BCFG_IPV_6_IGNORE_NI_ADDRESSES, FALSE );
-    def.put(ConfigKeys.Connection.SCFG_CONNECTION_TEST_DOMAIN, "www.google.com");
+    def.put(ConfigKeys.Connection.SCFG_CONNECTION_TEST_DOMAIN, "www.google.com;nettest.biglybt.com");
 
     def.put("max active torrents", new Long(4));
     def.put("max downloads", new Long(4));
@@ -249,6 +252,12 @@ public class ConfigurationDefaults {
 
     def.put("Enable Subfolder for DND Files", FALSE );
     def.put("Subfolder for DND Files", ".dnd_az!" );
+    
+    def.put(ConfigKeys.File.BCFG_ENABLE_ALT_LOC_FOR_DND_FILES, FALSE );
+    def.put(ConfigKeys.File.SCFG_ALT_LOC_FOR_DND_FILES, FileUtil.getUserFile( "active" ).getAbsolutePath());
+    
+    def.put( ConfigKeys.File.BCFG_HIDE_PADDING_FILES, TRUE );
+
     def.put("Max File Links Supported", 2048 );
 
     def.put("Ip Filter Enabled", TRUE);
@@ -283,9 +292,12 @@ public class ConfigurationDefaults {
 
     def.put("Pause Downloads On Exit", FALSE );
     def.put("Resume Downloads On Start", FALSE );
-    def.put("On Downloading Complete Do", "Nothing" );
-    def.put("On Seeding Complete Do", "Nothing" );
+    def.put("On Downloading Complete Do", ConfigKeys.CA_NOTHING );
+    def.put("On Seeding Complete Do", ConfigKeys.CA_NOTHING );
     def.put("Stop Triggers Auto Reset", TRUE );
+    def.put( ConfigKeys.StartupShutdown.ICFG_STOP_DATE_TIME, 0 );
+    def.put( ConfigKeys.StartupShutdown.SCFG_STOP_DATE_TIME_DO, ConfigKeys.CA_QUIT_VUZE );
+    
     def.put( ConfigKeys.StartupShutdown.ICFG_STOP_FORCE_TERMINATE_AFTER, 2 );
     def.put("Prompt To Abort Shutdown", TRUE );
     def.put("Prevent Sleep Downloading", TRUE );
@@ -295,15 +307,21 @@ public class ConfigurationDefaults {
     def.put(ConfigKeys.StartupShutdown.ICFG_AUTO_RESTART_WHEN_IDLE, ZERO );
     def.put(ConfigKeys.StartupShutdown.BCFG_AUTO_RESTART_WHEN_IDLE_PROMPT, TRUE );
 
-    def.put( "Download History Enabled", TRUE );
+    def.put( ConfigKeys.File.BCFG_DOWNLOAD_HISTORY_ENABLED, TRUE );
+    def.put( ConfigKeys.File.BCFG_DOWNLOAD_HISTORY_DONT_ADD_DUP, FALSE );
 
     // SWT GUI Settings
 
     def.put("User Mode", ZERO);
 
     //default data location options
+    
     def.put( CFG_TORRENTADD_OPENOPTIONS, CFG_TORRENTADD_OPENOPTIONS_ALWAYS);
-    def.put( CFG_TORRENTADD_OPENOPTIONS_SEP, TRUE );
+    def.put( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP, TRUE );
+    def.put( ConfigKeys.File.ICFG_UI_ADDTORRENT_OPENOPTIONS_AUTO_CLOSE_SECS, ZERO );
+    def.put( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_ALWAYS_SIDEBAR, FALSE );
+    def.put( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_ONTOP, TRUE );
+    def.put( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_ALWAYS_SIDEBAR, FALSE );
 
 	File f = null;
 
@@ -393,6 +411,8 @@ public class ConfigurationDefaults {
     	}
     }
 
+    def.put( ConfigKeys.Connection.SCFG_PROXY_DATA_NO_PROXY_PEER_SET, "" );
+    
     def.put( "DNS Alt Servers", "8.8.8.8" );
     def.put( "DNS Alt Servers SOCKS Enable", TRUE );
 
@@ -422,11 +442,13 @@ public class ConfigurationDefaults {
     def.put( ConfigKeys.Transfer.BCFG_PRIORITIZE_FIRST_PIECE_FORCE, FALSE );
     def.put( "Prioritize Most Completed Files", FALSE );
     def.put( ConfigKeys.Transfer.ICFG_SET_FILE_PRIORITY_REM_PIECE, ZERO );
+    def.put( ConfigKeys.Transfer.ICFG_SET_FILE_PRIORITY_REM_PERCENT, ZERO );
     def.put( "Piece Picker Request Hint Enabled", TRUE );
     def.put( "Use Lazy Bitfield", FALSE );
     def.put( "Zero New", FALSE );
     def.put( "Zero New Stop", FALSE );
-    def.put( "Enable Sparse Files", FALSE );
+    def.put( ConfigKeys.File.BCFG_ENABLE_SPARSE_FILES, FALSE );
+    def.put( ConfigKeys.File.BCFG_SPARSE_FILES_NO_PREALLOC, FALSE );
     def.put( "XFS Allocation", FALSE );
     def.put( "Copy And Delete Data Rather Than Move", FALSE);
     def.put( "Move If On Same Drive", FALSE);
@@ -452,6 +474,7 @@ public class ConfigurationDefaults {
     def.put( ConfigKeys.File.ICFG_INSUFFICIENT_SPACE_DOWNLOAD_RESTART_MINS, 10 );
     def.put( ConfigKeys.File.BCFG_MISSING_FILE_DOWNLOAD_RESTART, FALSE );
     def.put( ConfigKeys.File.ICFG_MISSING_FILE_DOWNLOAD_RESTART_MINS, 30 );
+    def.put( ConfigKeys.File.BCFG_UPLOAD_ONLY_ON_WRITE_ERROR_ENABLE, FALSE );
 
     def.put( "Play Download Error", FALSE );
     def.put( "Play Download Error File", "" );
@@ -481,6 +504,8 @@ public class ConfigurationDefaults {
     def.put( "Show IP Bindings Icon", TRUE );
     def.put( ConfigKeys.Connection.SCFG_NETWORK_ADDITIONAL_SERVICE_BINDS, "" );
     def.put( ConfigKeys.Connection.BCFG_NETWORK_IGNORE_BIND_FOR_LAN, FALSE );
+    def.put( ConfigKeys.Connection.BCFG_NETWORK_IGNORE_BIND_IPV6_NON_GLOBAL, TRUE );
+    def.put( ConfigKeys.Connection.BCFG_NETWORK_IGNORE_BIND_IPV6_TEMPORARY, TRUE );
     
     
     def.put( "Stats Period", Long.valueOf(30) );
@@ -534,7 +559,7 @@ public class ConfigurationDefaults {
     def_put( "Tracker IP", "", new IPVerifier());
 
     def.put( "Tracker Port UDP Enable", FALSE );
-    def.put( "Tracker Port UDP Version", new Long(2) );
+    //def.put( "Tracker Port UDP Version", new Long(2) );
     def.put( "Tracker Send Peer IDs", TRUE );
     def.put( "Tracker Max Peers Returned", new Long(100) );
     def.put( "Tracker Scrape Cache", new Long( TRTrackerServer.DEFAULT_SCRAPE_CACHE_PERIOD ) );
@@ -607,6 +632,7 @@ public class ConfigurationDefaults {
     def.put( "Sharing Torrent Comment", "" );
     def.put( "Sharing Permit DHT", TRUE);
     def.put( "Sharing Torrent Private", FALSE);
+    def.put( ConfigKeys.Sharing.SCFG_SHARING_TORRENT_VERSION, String.valueOf( TOTorrent.TT_V1 ));
     def.put( "Sharing Disable RCM", FALSE);
     def.put( "Sharing Is Persistent", FALSE);
 
@@ -679,7 +705,7 @@ public class ConfigurationDefaults {
 
     boolean	tcp_half_open_limited = Constants.isWindows && !(Constants.isWindowsVistaSP2OrHigher || Constants.isWindows7OrHigher );
 
-    def.put( "network.max.simultaneous.connect.attempts", new Long( tcp_half_open_limited?8:24 ));
+    def.put( "network.max.simultaneous.connect.attempts", new Long( tcp_half_open_limited?8:40 ));
     def.put( "network.tcp.max.connections.outstanding", new Long( 2048 ));
     def.put( "network.tcp.connect.outbound.enable", TRUE );
     def.put( "network.tcp.mtu.size", new Long(1500) );
@@ -701,8 +727,8 @@ public class ConfigurationDefaults {
     def.put( "network.control.write.aggressive", FALSE );
     def.put( "network.control.read.idle.time", new Long(50));
     def.put( "network.control.read.aggressive", FALSE );
-    def.put( "network.control.read.processor.count", new Long(1));
-    def.put( "network.control.write.processor.count", new Long(1));
+    def.put( "network.control.read.processor.count", new Long(3));
+    def.put( "network.control.write.processor.count", new Long(4));
     def.put( "peermanager.schedule.time", new Long(100));
     def.put( "enable_small_osx_fonts", TRUE );
     def.put( "Play Download Finished Announcement", FALSE);
@@ -777,7 +803,9 @@ public class ConfigurationDefaults {
     def.put( "br.backup.auto.everydays", ONE );
     def.put( "br.backup.auto.everyhours", ZERO );
     def.put( "br.backup.auto.retain", 5L );
+    def.put( ConfigKeys.BackupRestore.ICFG_BACKUP_AUTO_INIT_DELAY_MINS, 5 );
     def.put( ConfigKeys.BackupRestore.BCFG_BACKUP_PLUGINS, TRUE );
+    def.put( ConfigKeys.BackupRestore.BCFG_BACKUP_PAUSE_DOWNLOADS, FALSE );
     
     //temp section for SpeedManagerAlgorithmProviderV2
 
@@ -870,6 +898,14 @@ public class ConfigurationDefaults {
     return (String)o;
   }
 
+  public int getIntParameter(String p, int defdef ){
+	  Object obj = def.get(p);
+	  if ( obj instanceof Number ){
+		  return(((Number)obj).intValue());
+	  }else{
+		  return( defdef );
+	  }
+  }
   public int getIntParameter(String p) throws ConfigurationParameterNotFoundException {
 	    checkParameterExists(p);
 	    return ((Number) def.get(p)).intValue();

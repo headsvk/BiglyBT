@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLEncoder;
-import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
@@ -126,6 +125,7 @@ public class TorrentUtil
 	private static final String TU_GROUP			= "tu.group";
 	private static final String BF_GROUP			= "bf.group";
 	
+	public static final String	TU_ITEM_PAUSE			= "tui.pause";
 	public static final String	TU_ITEM_RECHECK			= "tui.recheck";
 	public static final String	TU_ITEM_CHECK_FILES		= "tui.checkfiles";
 	public static final String	TU_ITEM_ALLOCATE		= "tui.allocate";
@@ -136,6 +136,7 @@ public class TorrentUtil
 	public static final String	BF_ITEM_FORWARD	= "bfi.forward";
 	
 	private static final String[] TB_ITEMS = {
+			TU_ITEM_PAUSE,
 			TU_ITEM_RECHECK,
 			TU_ITEM_CHECK_FILES,
 			TU_ITEM_ALLOCATE,
@@ -251,6 +252,37 @@ public class TorrentUtil
 								
 								addItem( tbm, forward_item );
 
+								UIToolBarItem pause_item = tbm.createToolBarItem( TU_ITEM_PAUSE );
+								
+								pause_item.setGroupID( TU_GROUP );
+								
+								pause_item.setImageID( "pause" );
+								
+								pause_item.setToolTipID( "v3.MainWindow.button.pause" );
+								
+								pause_item.setDefaultActivationListener(new UIToolBarActivationListener() {
+									@Override
+									public boolean 
+									toolBarItemActivated(
+										ToolBarItem 	item, 
+										long 			activationType,
+									    Object 			datasource) 
+									{	
+										List<DownloadManager>	dms = getDMs( datasource );
+										
+										for ( DownloadManager dm: dms ){
+											
+											if ( !dm.isPaused()){
+												
+												dm.pause( false );
+											}
+										}
+										
+										return( true );
+									}});
+								
+								addItem( tbm, pause_item );
+								
 									// refresh
 								
 								UIToolBarItem refresh_item = tbm.createToolBarItem( TU_ITEM_RECHECK );
@@ -273,9 +305,9 @@ public class TorrentUtil
 										
 										for ( DownloadManager dm: dms ){
 											
-											if ( dm.canForceRecheck()){
+											if ( ManagerUtils.canForceRecheck( dm )){
 												
-												dm.forceRecheck();
+												ManagerUtils.forceRecheck( dm );
 											}
 										}
 										
@@ -306,7 +338,7 @@ public class TorrentUtil
 										
 										for ( DownloadManager dm: dms ){
 											
-											dm.filesExist( true );
+											dm.filesExist( true, false );
 										}
 										
 										return( true );
@@ -621,7 +653,7 @@ public class TorrentUtil
 
 				pause = pause || ManagerUtils.isPauseable(dm);
 						
-				recheck = recheck || dm.canForceRecheck();
+				recheck = recheck || ManagerUtils.canForceRecheck( dm );
 
 				lrrecheck = lrrecheck || ManagerUtils.canLowResourceRecheck( dm );
 						
@@ -663,7 +695,7 @@ public class TorrentUtil
 					bChangeDir = dm.isDataAlreadyAllocated();
 					if (bChangeDir && state == DownloadManager.STATE_ERROR) {
 						// filesExist is way too slow!
-						bChangeDir = !dm.filesExist(true);
+						bChangeDir = !dm.filesExist(true,true);
 					} else {
 						bChangeDir = false;
 					}
@@ -719,7 +751,7 @@ public class TorrentUtil
 					
 					if ( torrent != null && !torrent.isSimpleTorrent()){
 						
-						if ( dm_state.getFileLinks().hasLinks()){
+						if ( dm_state.getFileLinks().size() > 0){
 
 							hasClearableLinks = true;
 						}
@@ -824,8 +856,8 @@ public class TorrentUtil
 		});
 		itemOpen.setEnabled(hasSelection);
 
-		MenuItem itemOpenWith = MenuBuildUtils.addOpenWithMenu( menu, false, dms );
-		itemOpenWith.setEnabled(hasSelection&& MenuBuildUtils.hasOpenWithMenu( dms ));
+		MenuItem itemOpenWith = MenuBuildUtils.addOpenWithMenu( menu, false, dms, false );
+		itemOpenWith.setEnabled(hasSelection&& MenuBuildUtils.hasOpenWithMenu( dms, false ));
 
 		// Explore (or open containing folder)
 		final boolean use_open_containing_folder = COConfigurationManager.getBooleanParameter("MyTorrentsView.menu.show_parent_folder_enabled");
@@ -913,15 +945,19 @@ public class TorrentUtil
 
 		long kInB = DisplayFormatters.getKinB();
 
-		long maxDownload = COConfigurationManager.getIntParameter(
+		long maxDownload = COConfigurationManager.getLongParameter(
 				"Max Download Speed KBs", 0) * kInB;
-		long maxUpload = COConfigurationManager.getIntParameter(
+		long maxUpload = COConfigurationManager.getLongParameter(
 				"Max Upload Speed KBs", 0) * kInB;
 
+		Map<String,Object> menu_properties = new HashMap<>();
+		menu_properties.put( ViewUtils.SM_PROP_PERMIT_UPLOAD_DISABLE, true );
+		menu_properties.put( ViewUtils.SM_PROP_PERMIT_DOWNLOAD_DISABLE, true );
+		
 		ViewUtils.addSpeedMenu(menu_shell, menuAdvanced, true, true, true,
 				hasSelection, downSpeedDisabled, downSpeedUnlimited, totalDownSpeed,
 				downSpeedSetMax, maxDownload, upSpeedDisabled, upSpeedUnlimited,
-				totalUpSpeed, upSpeedSetMax, maxUpload, dms.length, null,
+				totalUpSpeed, upSpeedSetMax, maxUpload, dms.length, menu_properties,
 				new ViewUtils.SpeedAdapter() {
 					@Override
 					public void setDownSpeed(final int speed) {
@@ -1100,7 +1136,7 @@ public class TorrentUtil
 		itemCheckFilesExist.addListener(SWT.Selection, new ListenerDMTask(dms) {
 			@Override
 			public void run(DownloadManager dm) {
-				dm.filesExist(true);
+				dm.filesExist(true,false);
 			}
 		});
 
@@ -1179,7 +1215,7 @@ public class TorrentUtil
 			@Override
 			public void run(DownloadManager dm)
 			{
-				if ( ManagerUtils.isStopped(dm) && dm.getDownloadState().getFileLinks().hasLinks()){
+				if ( ManagerUtils.isStopped(dm) && dm.getDownloadState().getFileLinks().size()>0){
 
 					DiskManagerFileInfoSet fis = dm.getDiskManagerFileInfoSet();
 
@@ -1282,7 +1318,7 @@ public class TorrentUtil
 			
 				for ( DownloadManagerState.ResumeHistory h: history ){
 					MenuItem itemHistory = new MenuItem(restore_menu, SWT.PUSH);
-					itemHistory.setText( new SimpleDateFormat().format( new Date(h.getDate())));
+					itemHistory.setText( DisplayFormatters.formatDateYMDHM(h.getDate()));
 					
 					itemHistory.addListener(SWT.Selection,(ev)->{
 						dmState.restoreResumeData( h );;
@@ -1313,7 +1349,7 @@ public class TorrentUtil
 		
 			// set file priority when pieces remaining
 		
-		MenuItem itemSetFilePriority = new MenuItem(menuFiles, SWT.PUSH);
+		MenuItem itemSetFilePriorityPieces = new MenuItem(menuFiles, SWT.PUSH);
 				
 		String sfp_text = MessageText.getString( "ConfigView.label.set.file.pri.pieces.rem" );
 		
@@ -1332,9 +1368,9 @@ public class TorrentUtil
 			sfp_def = -1;
 		}
 		
-		itemSetFilePriority.setText(sfp_text + "...");
+		itemSetFilePriorityPieces.setText(sfp_text + "...");
 		
-		itemSetFilePriority.addListener(SWT.Selection, new ListenerDMTask(dms) {
+		itemSetFilePriorityPieces.addListener(SWT.Selection, new ListenerDMTask(dms) {
 			@Override
 			public void run(DownloadManager[] dms) {
 				Utils.numberPrompt( "enter.number", "number.of.pieces", sfp_def>0?sfp_def:null, (num)->{
@@ -1345,7 +1381,44 @@ public class TorrentUtil
 			}
 		});
 
-		itemSetFilePriority.setEnabled( dms.length > 0 );
+		itemSetFilePriorityPieces.setEnabled( dms.length > 0 );
+		
+		
+			// set file priority when percent remaining
+		
+		MenuItem itemSetFilePriorityPercent = new MenuItem(menuFiles, SWT.PUSH);
+				
+		String sfpct_text = MessageText.getString( "ConfigView.label.set.file.pri.percent.rem" );
+		
+		int sfpct_def;
+		
+		if ( dms.length == 1 ){
+			
+			sfpct_def = dms[0].getDownloadState().getIntAttribute( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT );
+			
+			if ( sfpct_def > 0 ){
+				
+				sfpct_text += " (" + sfpct_def + ")";
+			}
+		}else{
+			
+			sfpct_def = -1;
+		}
+		
+		itemSetFilePriorityPercent.setText(sfpct_text + "...");
+		
+		itemSetFilePriorityPercent.addListener(SWT.Selection, new ListenerDMTask(dms) {
+			@Override
+			public void run(DownloadManager[] dms) {
+				Utils.numberPrompt( "enter.number", "General.percent", sfpct_def>0?sfpct_def:null, 0, 100, (num)->{
+					for ( DownloadManager dm: dms ){
+						dm.getDownloadState().setIntAttribute(DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT, num);
+					}
+				});
+			}
+		});
+	
+		itemSetFilePriorityPercent.setEnabled( dms.length > 0 );
 		
 			// Advanced -> archive
 
@@ -1916,8 +1989,8 @@ public class TorrentUtil
 		itemRecheck.addListener(SWT.Selection, new ListenerDMTask(dms) {
 			@Override
 			public void run(DownloadManager dm) {
-				if (dm.canForceRecheck()) {
-					dm.forceRecheck();
+				if (ManagerUtils.canForceRecheck( dm )) {
+					ManagerUtils.forceRecheck( dm );
 				}
 			}
 		});
@@ -2532,6 +2605,107 @@ public class TorrentUtil
 		}
 	}
 
+	public static void
+	addEditWebseeds(
+		Menu				menu,
+		DownloadManager[]	dms )
+	{
+		final MenuItem itemEditWebSeeds = new MenuItem(menu, SWT.PUSH);
+		Messages.setLanguageText(itemEditWebSeeds,
+				"MyTorrentsView.menu.editWebSeeds");
+		itemEditWebSeeds.addListener(SWT.Selection, new ListenerDMTask(dms) {
+			@Override
+			public void run(final DownloadManager[] dms) {
+				final TOTorrent torrent = dms[0].getTorrent();
+
+				if (torrent == null) {
+
+					return;
+				}
+
+				List getright = getURLList(torrent, "url-list");
+				List webseeds = getURLList(torrent, "httpseeds");
+
+				Map ws = new HashMap();
+
+				ws.put("getright", getright);
+				ws.put("webseeds", webseeds);
+
+				ws = BDecoder.decodeStrings(ws);
+
+				new WebSeedsEditor(null, ws, new WebSeedsEditorListener() {
+					@Override
+					public void webSeedsChanged(String oldName, String newName, Map ws) {
+						try {
+							// String -> byte[]
+
+							ws = BDecoder.decode(BEncoder.encode(ws));
+
+							List getright = (List) ws.get("getright");
+
+							if (getright == null || getright.size() == 0) {
+
+								torrent.removeAdditionalProperty("url-list");
+
+							} else {
+
+								torrent.setAdditionalListProperty("url-list", getright);
+							}
+
+							List webseeds = (List) ws.get("webseeds");
+
+							if (webseeds == null || webseeds.size() == 0) {
+
+								torrent.removeAdditionalProperty("httpseeds");
+
+							} else {
+
+								torrent.setAdditionalListProperty("httpseeds", webseeds);
+							}
+
+							PluginInterface pi = CoreFactory.getSingleton().getPluginManager().getPluginInterfaceByClass(
+									ExternalSeedPlugin.class);
+
+							if (pi != null) {
+
+								ExternalSeedPlugin ext_seed_plugin = (ExternalSeedPlugin) pi.getPlugin();
+
+								ext_seed_plugin.downloadChanged(PluginCoreUtils.wrap(dms[0]));
+							}
+
+						} catch (Throwable e) {
+
+							Debug.printStackTrace(e);
+						}
+					}
+				}, true);
+
+			}
+
+			protected List getURLList(TOTorrent torrent, String key) {
+				Object obj = torrent.getAdditionalProperty(key);
+
+				if (obj instanceof byte[]) {
+
+					List l = new ArrayList();
+
+					l.add(obj);
+
+					return (l);
+
+				} else if (obj instanceof List) {
+
+					return ((List) obj);
+
+				} else {
+
+					return (new ArrayList());
+				}
+			}
+		});
+
+		itemEditWebSeeds.setEnabled(dms.length == 1);
+	}
 	protected static void addTrackerTorrentMenu(final Menu menuTracker,
 			final DownloadManager[] dms, boolean changeUrl, boolean manualUpdate,
 			boolean allStopped, final boolean use_open_containing_folder, boolean canMove) {
@@ -2677,103 +2851,9 @@ public class TorrentUtil
 
 		itemEditTrackerMerged.setEnabled(dms.length > 1);
 
-		// edit webseeds
+			// edit webseeds
 
-		final MenuItem itemEditWebSeeds = new MenuItem(menuTracker, SWT.PUSH);
-		Messages.setLanguageText(itemEditWebSeeds,
-				"MyTorrentsView.menu.editWebSeeds");
-		itemEditWebSeeds.addListener(SWT.Selection, new ListenerDMTask(dms) {
-			@Override
-			public void run(final DownloadManager[] dms) {
-				final TOTorrent torrent = dms[0].getTorrent();
-
-				if (torrent == null) {
-
-					return;
-				}
-
-				List getright = getURLList(torrent, "url-list");
-				List webseeds = getURLList(torrent, "httpseeds");
-
-				Map ws = new HashMap();
-
-				ws.put("getright", getright);
-				ws.put("webseeds", webseeds);
-
-				ws = BDecoder.decodeStrings(ws);
-
-				new WebSeedsEditor(null, ws, new WebSeedsEditorListener() {
-					@Override
-					public void webSeedsChanged(String oldName, String newName, Map ws) {
-						try {
-							// String -> byte[]
-
-							ws = BDecoder.decode(BEncoder.encode(ws));
-
-							List getright = (List) ws.get("getright");
-
-							if (getright == null || getright.size() == 0) {
-
-								torrent.removeAdditionalProperty("url-list");
-
-							} else {
-
-								torrent.setAdditionalListProperty("url-list", getright);
-							}
-
-							List webseeds = (List) ws.get("webseeds");
-
-							if (webseeds == null || webseeds.size() == 0) {
-
-								torrent.removeAdditionalProperty("httpseeds");
-
-							} else {
-
-								torrent.setAdditionalListProperty("httpseeds", webseeds);
-							}
-
-							PluginInterface pi = CoreFactory.getSingleton().getPluginManager().getPluginInterfaceByClass(
-									ExternalSeedPlugin.class);
-
-							if (pi != null) {
-
-								ExternalSeedPlugin ext_seed_plugin = (ExternalSeedPlugin) pi.getPlugin();
-
-								ext_seed_plugin.downloadChanged(PluginCoreUtils.wrap(dms[0]));
-							}
-
-						} catch (Throwable e) {
-
-							Debug.printStackTrace(e);
-						}
-					}
-				}, true);
-
-			}
-
-			protected List getURLList(TOTorrent torrent, String key) {
-				Object obj = torrent.getAdditionalProperty(key);
-
-				if (obj instanceof byte[]) {
-
-					List l = new ArrayList();
-
-					l.add(obj);
-
-					return (l);
-
-				} else if (obj instanceof List) {
-
-					return ((List) obj);
-
-				} else {
-
-					return (new ArrayList());
-				}
-			}
-		});
-
-		itemEditWebSeeds.setEnabled(dms.length == 1);
+		addEditWebseeds( menuTracker, dms );
 
 		// manual update
 
@@ -2794,6 +2874,7 @@ public class TorrentUtil
 		boolean scrape_stopped = COConfigurationManager.getBooleanParameter("Tracker Client Scrape Stopped Enable");
 
 		boolean manualScrape;
+		boolean clearPeerCache = false;
 		
 		if ( !scrape_enabled ){
 			
@@ -2808,9 +2889,32 @@ public class TorrentUtil
 			manualScrape = allStopped;
 		}
 
+		for ( DownloadManager dm: dms ){
+		
+			if ( !dm.getDownloadState().getTrackerResponseCache().isEmpty()){
+				
+				clearPeerCache = true;
+				
+				break;
+				
+			}else{
+				
+				TRTrackerAnnouncer tc = dm.getTrackerClient();
+				
+				if ( tc != null ){
+					
+					if ( !tc.getTrackerResponseCache().isEmpty()){
+						
+						clearPeerCache = true;
+						
+						break;
+					}
+				}
+			}
+		}
+		
 		final MenuItem itemManualScrape = new MenuItem(menuTracker, SWT.PUSH);
-		Messages.setLanguageText(itemManualScrape,
-				"GeneralView.label.trackerscrapeupdate");
+		Messages.setLanguageText(itemManualScrape,	"GeneralView.label.trackerscrapeupdate");
 		
 		itemManualScrape.addListener(SWT.Selection, new ListenerDMTask(dms, true, true) {
 			@Override
@@ -2820,6 +2924,17 @@ public class TorrentUtil
 		});
 		itemManualScrape.setEnabled(manualScrape);
 
+		final MenuItem itemClearPeerCache = new MenuItem(menuTracker, SWT.PUSH);
+		Messages.setLanguageText(itemClearPeerCache, "GeneralView.label.clearpeercache");
+		
+		itemClearPeerCache.addListener(SWT.Selection, new ListenerDMTask(dms, true, true) {
+			@Override
+			public void run(DownloadManager dm) {
+				dm.getDownloadState().clearTrackerResponseCache();
+			}
+		});
+		itemClearPeerCache.setEnabled(clearPeerCache);
+		
 			// enable hybrid v2 swarm, create hybrid/v2
 		
 		List<DownloadManager>	can_v2_from_hybrid 	= new ArrayList<>();
@@ -2870,13 +2985,18 @@ public class TorrentUtil
 							
 							boolean compatible = true;
 							
-							DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
+							DiskManagerFileInfoSet	fs	=	 dm.getDiskManagerFileInfoSet();
 							
-							for ( DiskManagerFileInfo dm_file: files ){
+							DiskManagerFileInfo[]	files			= fs.getFiles();
+							int[]					storage_types	= fs.getStorageTypes();
+							
+							for ( int i=0; i<files.length; i++ ){
+								
+								DiskManagerFileInfo dm_file = files[i];
 								
 								if ( dm_file.getTorrentFile().isPadFile()){
 									
-								}else if ( dm_file.getStorageType() != DiskManagerFileInfo.ST_LINEAR || dm_file.isLinked()){
+								}else if ( storage_types[i] != DiskManagerFileInfo.ST_LINEAR || dm_file.isLinked()){
 									
 									compatible = false;
 									
@@ -3100,8 +3220,8 @@ public class TorrentUtil
 									}
 
 									@Override
-									public void 
-									run(
+									public boolean 
+									runOperation(
 										CoreOperation operation ) 
 									{
 										try {
@@ -3152,6 +3272,8 @@ public class TorrentUtil
 	
 											Debug.printStackTrace(e);
 										}
+										
+										return( true );
 									}
 	
 									@Override
@@ -3457,6 +3579,11 @@ public class TorrentUtil
 
 		itemTorrentThumb.setEnabled(hasSelection);
 
+			// open with
+		
+		MenuItem itemOpenWith = MenuBuildUtils.addOpenWithMenu( menuTracker, false, dms, true );
+		itemOpenWith.setEnabled(hasSelection&& MenuBuildUtils.hasOpenWithMenu( dms, true ));
+		
 		// explore torrent file
 
 		final MenuItem itemTorrentExplore = new MenuItem(menuTracker, SWT.PUSH);
@@ -3873,6 +4000,53 @@ public class TorrentUtil
 		}
 	}
 	
+	public static void 
+	exportFiles(
+		Shell 											shell, 
+		Map<DownloadManager,List<DiskManagerFileInfo>>	map )
+	{
+		if ( map != null && !map.isEmpty()) {
+
+			DirectoryDialog dd = new DirectoryDialog(shell);
+
+			String filter_path = TorrentOpener.getFilterPathExport();
+
+			// If we don't have a decent path, default to the path of the first
+			// torrent.
+			if (filter_path == null || filter_path.trim().length() == 0) {
+				filter_path = new File(map.keySet().iterator().next().getTorrentFileName()).getParent();
+			}
+
+			dd.setFilterPath(filter_path);
+
+			dd.setText(MessageText.getString("MyTorrentsView.menu.exportdownload.dialog"));
+
+			String path = dd.open();
+
+			if (path != null) {
+
+				TorrentOpener.setFilterPathExport(path);
+
+				File target = new File(path);
+
+				for ( Map.Entry<DownloadManager,List<DiskManagerFileInfo>> entry: map.entrySet()){
+					
+					AEThread2.createAndStartDaemon(
+						"Exporter",
+						()->{
+							try{
+								entry.getKey().exportFiles(target, entry.getValue());
+							} catch (Throwable e) {
+
+								Logger.log(new LogAlert(entry.getKey(), LogAlert.REPEATABLE,
+										"Download export operation failed", e));
+							}
+						});
+				}
+			}
+		}
+	}
+	
 	public static void repositionManual(final TableView<DownloadManager> tv,
 			final DownloadManager[] dms, final Shell shell,
 			final boolean isSeedingView) {
@@ -4153,7 +4327,8 @@ public class TorrentUtil
 				DownloadManager dm = dms[i];
 
 				int state = dm.getState();
-				if (state != DownloadManager.STATE_ERROR) {
+				
+				if ( state != DownloadManager.STATE_ERROR ){
 					
 						// if download is stopped and not allocated then use the 'move' operation to avoid the subsequent recheck
 						
@@ -4188,33 +4363,33 @@ public class TorrentUtil
 						}
 					}
 					
-					if ( !dm.filesExist(true)){
+					if ( !dm.filesExist(true, true )){
 						
 						state = DownloadManager.STATE_ERROR;
 					}
 				}
 
-				if (state == DownloadManager.STATE_ERROR) {
+				if ( state == DownloadManager.STATE_ERROR ){
 
 					dm.setTorrentSaveDir(FileUtil.newFile(sSavePath), false);
 
-					boolean found = dm.filesExist(true);
+					boolean found = dm.filesExist(true, true);
 					if (!found && dm.getTorrent() != null
 							&& !dm.getTorrent().isSimpleTorrent()) {
 						String parentPath = fSavePath.getParent();
 						if (parentPath != null) {
 							dm.setTorrentSaveDir(FileUtil.newFile(parentPath), false);
-							found = dm.filesExist(true);
+							found = dm.filesExist(true, true);
 							if (!found) {
 								dm.setTorrentSaveDir(FileUtil.newFile(parentPath,
 									fSavePath.getName()), true);
 
-								found = dm.filesExist(true);
+								found = dm.filesExist(true, true);
 								if (!found) {
 									dm.setTorrentSaveDir(FileUtil.newFile(sSavePath,
 										dm.getDisplayName()), true);
 
-									found = dm.filesExist(true);
+									found = dm.filesExist(true, true);
 									if (!found) {
 										dm.setTorrentSaveDir(FileUtil.newFile(sSavePath), false);
 									}
@@ -4223,10 +4398,20 @@ public class TorrentUtil
 						}
 					}
 
-					if (found) {
+					if ( found ){
+						
+							// unfortunately we need to do this to kick it into a reasonable state (otherwise an "error" download
+							// will stay marked as such)
+						
 						dm.stopIt(DownloadManager.STATE_STOPPED, false, false);
-
+						
 						ManagerUtils.queue(dm);
+	
+					}else{
+						
+							// kick into error state to make things clear
+						
+						dm.filesExist( true, false );
 					}
 				}
 			}
@@ -4447,8 +4632,9 @@ public class TorrentUtil
 		text_entry.setTitle(msg_key_prefix + "title");
 		text_entry.setMessage(msg_key_prefix + "message");
 		text_entry.setPreenteredText(text, false);
-		text_entry.setWidthHint( 800 );
-		text_entry.setLineHeight( 10 );
+		text_entry.setWidthHint( 500 );
+		text_entry.setHeightHint( 200 );
+		//text_entry.setLineHeight( 10 );
 		text_entry.setMultiLine(true);
 		text_entry.setResizeable( true );
 		text_entry.setDetectURLs( true );
@@ -4492,7 +4678,9 @@ public class TorrentUtil
 		text_entry.setMultiLine(true);
 		text_entry.setResizeable( true );
 		text_entry.setWidthHint( 500 );
-		text_entry.setLineHeight( 16 );
+		text_entry.setHeightHint( 200 );
+		//text_entry.setLineHeight( 16 );
+		text_entry.setRememberLocationSize( "ui.torrent.description" );
 		text_entry.prompt(new UIInputReceiverListener() {
 			@Override
 			public void UIInputReceiverClosed(UIInputReceiver text_entry) {
@@ -4777,7 +4965,7 @@ public class TorrentUtil
 		if (!hasRealDM) {
 			MultipleDocumentInterfaceSWT mdi = UIFunctionsManagerSWT.getUIFunctionsSWT().getMDISWT();
 			if (mdi != null) {
-				MdiEntrySWT entry = mdi.getCurrentEntry();
+				MdiEntrySWT entry = mdi.getSelectedEntry();
 				if (entry != null) {
 					if (entry.getDataSource() instanceof DownloadManager) {
 						hasRealDM = true;
@@ -4797,6 +4985,7 @@ public class TorrentUtil
 		
 		boolean hasDM = false;
 
+		boolean canPause = false;
 		boolean canRecheck = false;
 		boolean canAllocate = false;
 		Boolean canArchive = null;	// all must be archiveable for this to be true
@@ -4877,7 +5066,8 @@ public class TorrentUtil
 					}
 				}
 				
-				canRecheck = canRecheck || dm.canForceRecheck();
+				canPause = canPause || !dm.isPaused();
+				canRecheck = canRecheck || ManagerUtils.canForceRecheck( dm );
 				canAllocate = canAllocate || ManagerUtils.canAllocate( dm );
 				
 				Download stub = PluginCoreUtils.wrap(dm);
@@ -4985,6 +5175,7 @@ public class TorrentUtil
 			}
 		}
 
+		mapNewToolbarStates.put( TU_ITEM_PAUSE, canPause ? UIToolBarItem.STATE_ENABLED : 0);
 		mapNewToolbarStates.put( TU_ITEM_RECHECK, canRecheck ? UIToolBarItem.STATE_ENABLED : 0);
 		mapNewToolbarStates.put( TU_ITEM_CHECK_FILES, canCheckExist ? UIToolBarItem.STATE_ENABLED : 0);
 		mapNewToolbarStates.put( TU_ITEM_ALLOCATE, canAllocate ? UIToolBarItem.STATE_ENABLED : 0);
@@ -5043,7 +5234,9 @@ public class TorrentUtil
 			if (dm == null) {
 				continue;
 			}
-			if ( PluginCoreUtils.wrap( dm ).canStubbify()){
+			Download dl = PluginCoreUtils.wrap( dm );
+			
+			if ( dl != null && dl.canStubbify()){
 				can_archive = true;
 			}
 		}
@@ -5106,6 +5299,8 @@ public class TorrentUtil
 				mb.setLeftImage("image.trash");
 				mb.addCheckBox("deletecontent.also.deletetorrent", 2, deleteTorrent);
 
+				mb.setShellMetricsID( "delete.data.shell.metrics" );
+				
 				final int index = i;
 
 				DownloadManager[] current_dms = dms.clone();
@@ -5280,6 +5475,8 @@ public class TorrentUtil
 				mb.setRelatedObject(dm);
 				mb.setLeftImage("image.trash");
 				mb.addCheckBox("deletecontent.also.deletetorrent", 2, deleteTorrent);
+
+				mb.setShellMetricsID( "delete.data.shell.metrics" );
 
 				final int index = i;
 

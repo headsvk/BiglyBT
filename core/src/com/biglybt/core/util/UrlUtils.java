@@ -1121,15 +1121,17 @@ public class UrlUtils
 
 						// accept raw hash of 32 base-32 chars, with garbage around it
 				
+					String garbageText = "-" + text + "-";	// add extra garbage...
+					
 					Pattern pattern = Pattern.compile("[^a-zA-Z2-7]([a-zA-Z2-7]{" + b32_len + "})[^a-zA-Z2-7]");
-					Matcher matcher = pattern.matcher(text);
+					Matcher matcher = pattern.matcher(garbageText);
 					if (matcher.find()) {
 						String infohash = matcher.group(1);
 						return( getMagnetURI(Base32.decode(infohash)));
 					}
 		
 					pattern = Pattern.compile("[^a-fA-F0-9]([a-fA-F0-9]{" + hex_len + "})[^a-fA-F0-9]");
-					matcher = pattern.matcher(text);
+					matcher = pattern.matcher(garbageText);
 					if (matcher.find()) {
 						String hash = matcher.group(1);
 						// convert from HEX to raw bytes
@@ -1252,20 +1254,22 @@ public class UrlUtils
 			
 			// accept raw hash of 32 base-32 chars, with garbage around it
 			
+			String garbageText = "-" + text + "-";	// add extra garbage...
+
 			for ( int i=0;i<2;i++){
 				
 				int hex_len = i==0?40:64;		// sha1/sha256
 				int b32_len	= i==0?32:52;		// sha1/sha256
 	
 				pattern = Pattern.compile("[^a-zA-Z2-7]([a-zA-Z2-7]{" + b32_len + "})[^a-zA-Z2-7]");
-				matcher = pattern.matcher(text);
+				matcher = pattern.matcher(garbageText);
 				if (matcher.find()) {
 					String hash = matcher.group(1);
 					return( getMagnetURI(Base32.decode(hash)));
 				}
 	
 				pattern = Pattern.compile("[^a-fA-F0-9]([a-fA-F0-9]{" + hex_len + "})[^a-fA-F0-9]");
-				matcher = pattern.matcher(text);
+				matcher = pattern.matcher(garbageText);
 				if (matcher.find()) {
 					String hash = matcher.group(1);
 					// convert from HEX to raw bytes
@@ -1458,19 +1462,23 @@ public class UrlUtils
 	public static String
 	resolveIPv6Host(
 		String		url )
+	
+		throws Exception
 	{
+		String str = url;
+		
 		try{
 			DNSUtils.DNSUtilsIntf dns_utils = DNSUtils.getSingleton();
-
+	
 			URL http_server_url = new URL( url );
-
+	
+			str = http_server_url.getHost();
+			
 			return( setHost( http_server_url, "[" + dns_utils.getIPV6ByName( http_server_url.getHost()).getHostAddress() + "]").toExternalForm());
 			
 		}catch( Throwable e ){
 			
-			Debug.out( e );
-			
-			return( url );
+			throw( new Exception( "Failed to resolve IPv6 address for '" + str + "'"));
 		}
 	}
 	
@@ -1866,6 +1874,15 @@ public class UrlUtils
 	}
 
 	public static URL
+	setHostAndPort(
+		URL		u,
+		String	host,
+		int		port )
+	{
+		return( setPort( setHost( u, host ), port ));
+	}
+	
+	public static URL
 	setProtocol(
 		URL			u,
 		String		protocol )
@@ -1967,36 +1984,41 @@ public class UrlUtils
 	getIPV4Fallback(
 		URL	url )
 	{
-		try{
-			InetAddress[] addresses = AddressUtils.getAllByName( url.getHost());
-
-			if ( addresses.length > 0 ){
-
-				InetAddress	ipv4	= null;
-				InetAddress	ipv6	= null;
-
-				for ( InetAddress a: addresses ){
-
-					if ( a instanceof Inet4Address ){
-
-						ipv4 = a;
-
-					}else{
-
-						ipv6 = a;
+		String host =  url.getHost();
+		
+		if ( AENetworkClassifier.categoriseAddress(host) == AENetworkClassifier.AT_PUBLIC ){
+			
+			try{
+				List<InetAddress> addresses = getAllByName(host );
+	
+				if ( !addresses.isEmpty()){
+	
+					InetAddress	ipv4	= null;
+					InetAddress	ipv6	= null;
+	
+					for ( InetAddress a: addresses ){
+	
+						if ( a instanceof Inet4Address ){
+	
+							ipv4 = a;
+	
+						}else{
+	
+							ipv6 = a;
+						}
+					}
+	
+					if ( ipv4 != null && ipv6 != null ){
+	
+						url = UrlUtils.setHost( url, ipv4.getHostAddress());
+	
+						return( url );
 					}
 				}
-
-				if ( ipv4 != null && ipv6 != null ){
-
-					url = UrlUtils.setHost( url, ipv4.getHostAddress());
-
-					return( url );
-				}
+			}catch( Throwable f ){
 			}
-		}catch( Throwable f ){
 		}
-
+		
 		return( null );
 	}
 
@@ -2550,9 +2572,27 @@ public class UrlUtils
 		throw( last_error );
 	}
 	
+	private static final int MAX_URL_ADDRESS_CACHE		= 512;
+	private static final int URL_ADDRESS_CACHE_TIMEOUT	= 2*60*1000;
+
+	private static Map<String,Object[]> url_address_cache =
+		new LinkedHashMap<String,Object[]>(MAX_URL_ADDRESS_CACHE,0.75f,true)
+		{
+			@Override
+			protected boolean
+			removeEldestEntry(
+		   		Map.Entry<String,Object[]> eldest)
+			{
+				return size() > MAX_URL_ADDRESS_CACHE;
+			}
+		};
+
+		
 	public static List<InetSocketAddress>
-	getURLAddresses(
+	getAllByName(
 		URL		url )
+	
+		throws UnknownHostException
 	{
 		String	host	= url.getHost();
 		int		port	= url.getPort()==-1?url.getDefaultPort():url.getPort();
@@ -2561,35 +2601,147 @@ public class UrlUtils
 			
 			port = 80;
 		}
+				
+		long now = SystemTime.getMonotonousTime();
 		
-		List<InetAddress> addresses = null;
+		synchronized( url_address_cache ){
 			
-		try{
-			addresses = DNSUtils.getSingleton().getAllByName( host );
+			Object[] entry = url_address_cache.get( host );
+			
+			if ( entry != null ){
 				
-		}catch( Throwable e ){
+				long time = (Long)entry[0];
 				
-			try{
-				addresses = Arrays.asList( InetAddress.getAllByName( host ));
+				if ( now - time < URL_ADDRESS_CACHE_TIMEOUT ){
+						
+					List<InetAddress> addresses = (List<InetAddress>)entry[1];
 					
-			}catch( Throwable f ){
+					if ( addresses == null ){
+						
+						throw( new UnknownHostException( host ));
+						
+					}else{
+						
+						List<InetSocketAddress> result = new ArrayList<>( addresses.size());
+						
+						for ( InetAddress ia: addresses ){
+							
+							result.add( new InetSocketAddress( ia, port ));
+						}
+						
+						return( result );
+					}
+				}
 			}
 		}
 		
-		List<InetSocketAddress> result = new ArrayList<>();
+		List<InetAddress> addresses = null;
+			
+		if ( AENetworkClassifier.categoriseAddress( host ) == AENetworkClassifier.AT_PUBLIC ){
+			
+			try{
+				addresses = DNSUtils.getSingleton().getAllByName( host );
+					
+			}catch( Throwable e ){
+				
+				try{
+					addresses = Arrays.asList( InetAddress.getAllByName( host ));
+						
+				}catch( Throwable f ){
+				}
+			}
+		}else{
+			
+			List<InetSocketAddress> result = new ArrayList<>(1);
+			
+			result.add( InetSocketAddress.createUnresolved(host, port));
+			
+			return( result );
+		}
 		
+		synchronized( url_address_cache ){
+			
+			url_address_cache.put( host, new Object[]{ now + RandomUtils.nextInt( 20*1000 ), addresses });
+		}
+				
 		if ( addresses == null ){
 			
-			result.add( new InetSocketAddress( host, port ));
+			throw( new UnknownHostException( host ));
 			
 		}else{
+			
+			List<InetSocketAddress> result = new ArrayList<>( addresses.size());
 			
 			for ( InetAddress ia: addresses ){
 				
 				result.add( new InetSocketAddress( ia, port ));
 			}
+		
+			return( result );
+		}
+	}
+	
+	public static List<InetAddress>
+	getAllByName(
+		String		host )
+	
+		throws UnknownHostException
+	{			
+		long now = SystemTime.getMonotonousTime();
+		
+		synchronized( url_address_cache ){
+			
+			Object[] entry = url_address_cache.get( host );
+			
+			if ( entry != null ){
+				
+				long time = (Long)entry[0];
+				
+				if ( now - time < URL_ADDRESS_CACHE_TIMEOUT ){
+				
+					List<InetAddress> addresses = (List<InetAddress>)entry[1];
+					
+					if ( addresses == null ){
+						
+						throw( new UnknownHostException( host ));
+						
+					}else{
+						
+						return( addresses );
+					}
+				}
+			}
 		}
 		
-		return( result );
+		List<InetAddress> addresses = null;
+			
+		if ( AENetworkClassifier.categoriseAddress( host ) == AENetworkClassifier.AT_PUBLIC ){
+			
+			try{
+				addresses = DNSUtils.getSingleton().getAllByName( host );
+					
+			}catch( Throwable e ){
+					
+				try{
+					addresses = Arrays.asList( InetAddress.getAllByName( host ));
+					
+				}catch( Throwable f ){
+				}
+			}
+		
+			synchronized( url_address_cache ){
+			
+				url_address_cache.put( host, new Object[]{ now + RandomUtils.nextInt( 20*1000 ), addresses });
+			}
+		}
+				
+		if ( addresses == null ){
+			
+			throw( new UnknownHostException( host ));
+			
+		}else{
+		
+			return( addresses );
+		}
 	}
 }

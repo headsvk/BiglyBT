@@ -51,7 +51,8 @@ TagDownloadWithState
 	extends TagWithState
 	implements TagDownload, TaggableResolver.LifecycleControlListener
 {
-	private static Object	FP_DL_KEY = new Object();
+	private static Object	FP_DL_KEY		= new Object();
+	private static Object	NOT_FP_DL_KEY	= new Object();
 	
 	private int upload_rate_limit;
 	private int download_rate_limit;
@@ -74,8 +75,10 @@ TagDownloadWithState
 	private int		max_aggregate_share_ratio;
 	private int		max_aggregate_share_ratio_action;
 	private boolean	max_aggregate_share_ratio_priority;
+	
 	private boolean	fp_seeding;
-	private boolean fp_seeding_ever;
+	private boolean	not_fp_seeding;
+	private boolean fp_or_not_seeding_ever;
 	
 	private int		auto_sort_period;
 	private long	last_auto_sort	= -1;
@@ -107,7 +110,7 @@ TagDownloadWithState
 			}
 
 			@Override
-			public int
+			public long
 			getRateLimitBytesPerSecond()
 			{
 				int	res = upload_rate_limit;
@@ -128,7 +131,7 @@ TagDownloadWithState
 			@Override
 			public void
 			updateBytesUsed(
-				int	used )
+				long	used )
 			{
 				session_up += used;
 			}
@@ -152,7 +155,7 @@ TagDownloadWithState
 			}
 
 			@Override
-			public int
+			public long
 			getRateLimitBytesPerSecond()
 			{
 				int	res = download_rate_limit;
@@ -175,7 +178,7 @@ TagDownloadWithState
 			@Override
 			public void
 			updateBytesUsed(
-					int	used )
+				long	used )
 			{
 				session_down += used;
 			}
@@ -265,6 +268,7 @@ TagDownloadWithState
 		max_aggregate_share_ratio_action	= readLongAttribute( AT_RATELIMIT_MAX_AGGREGATE_SR_ACTION, (long)TagFeatureRateLimit.SR_AGGREGATE_ACTION_DEFAULT ).intValue();
 		max_aggregate_share_ratio_priority	= readBooleanAttribute( AT_RATELIMIT_MAX_AGGREGATE_SR_PRIORITY, TagFeatureRateLimit.AT_RATELIMIT_MAX_AGGREGATE_SR_PRIORITY_DEFAULT );
 		fp_seeding							= readBooleanAttribute( AT_RATELIMIT_FP_SEEDING, false );
+		not_fp_seeding						= readBooleanAttribute( AT_RATELIMIT_NOT_FP_SEEDING, false );
 
 		auto_sort_period					= getAutoApplySortInterval();
 		
@@ -310,9 +314,9 @@ TagDownloadWithState
 						updateMaxShareRatio( manager, max_share_ratio );
 					}
 					
-					if ( fp_seeding ){
+					if ( fp_seeding || not_fp_seeding ){
 						
-						updateFPSeeding( manager, true );
+						updateFPSeeding( manager, fp_seeding, not_fp_seeding );
 					}
 										
 					ncp_pub_list_mutate_index.incrementAndGet();
@@ -350,9 +354,9 @@ TagDownloadWithState
 						updateMaxShareRatio( manager, 0 );
 					}
 					
-					if ( fp_seeding ){
+					if ( fp_seeding || not_fp_seeding ){
 						
-						updateFPSeeding( manager, false );
+						updateFPSeeding( manager, false, false );
 					}
 					
 					ncp_pub_list_mutate_index.incrementAndGet();
@@ -430,9 +434,9 @@ TagDownloadWithState
 				dm.updateAutoUploadPriority( UPLOAD_PRIORITY_ADDED_KEY, false );
 			}
 			
-			if ( fp_seeding ){
+			if ( fp_seeding || not_fp_seeding ){
 				
-				updateFPSeeding( dm, false );
+				updateFPSeeding( dm, false, false );
 			}
 		}
 
@@ -446,6 +450,7 @@ TagDownloadWithState
 		DownloadManager			dm,
 		TagFeatureFileLocation	fl )
 	{
+		
 		move_dispatcher.dispatch(
 			new AERunnable()
 			{
@@ -575,143 +580,83 @@ TagDownloadWithState
 
 				super.addTaggable( t );
 
+				boolean is_md = dm.getDownloadState().getFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD );
+
 				int actions = getSupportedActions();
 
 				if ( actions != TagFeatureExecOnAssign.ACTION_NONE ){
 
-					if ( 	isActionEnabled( TagFeatureExecOnAssign.ACTION_START ) ||
-							isActionEnabled( TagFeatureExecOnAssign.ACTION_RESUME )){
-
-						int	dm_state = dm.getState();
-
-						if ( 	dm_state == DownloadManager.STATE_STOPPED ||
-								dm_state == DownloadManager.STATE_ERROR ){
-
-							rs_async.dispatch(
-								new AERunnable()
-								{
-									@Override
-									public void
-									runSupport()
+					if ( !is_md ){
+						
+						if ( 	isActionEnabled( TagFeatureExecOnAssign.ACTION_START ) ||
+								isActionEnabled( TagFeatureExecOnAssign.ACTION_RESUME )){
+	
+							int	dm_state = dm.getState();
+	
+							if ( 	dm_state == DownloadManager.STATE_STOPPED ||
+									dm_state == DownloadManager.STATE_ERROR ){
+	
+								rs_async.dispatch(
+									new AERunnable()
 									{
-										if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_START )){
-
-											dm.setStateQueued();
-
-										}else{
-
-											dm.resume();
-										}
-									}
-								});
-						}
-
-					}else if ( 	isActionEnabled( TagFeatureExecOnAssign.ACTION_STOP ) ||
-								isActionEnabled( TagFeatureExecOnAssign.ACTION_PAUSE ) ||
-								isActionEnabled( TagFeatureExecOnAssign.ACTION_QUEUE )){
-
-						int	dm_state = dm.getState();
-
-						if ( 	dm_state != DownloadManager.STATE_STOPPED &&
-								dm_state != DownloadManager.STATE_STOPPING &&
-								dm_state != DownloadManager.STATE_ERROR ){
-
-							rs_async.dispatch(
-								new AERunnable()
-								{
-									@Override
-									public void
-									runSupport()
-									{
-										if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_STOP )){
-
-											dm.stopIt( DownloadManager.STATE_STOPPED, false, false );
-
-										}else if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_QUEUE )){
-
-											dm.stopIt( DownloadManager.STATE_QUEUED, false, false );
-
-										}else{
-
-											dm.pause( true );
-										}
-
-										// recheck here in case it is an 'archive' action that requires
-										// download to be stopped
-
-										checkMaximumTaggables();
-
-									}
-								});
-						}
-					}
-
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_FORCE_START )){
-
-						rs_async.dispatch(
-							new AERunnable()
-							{
-								@Override
-								public void
-								runSupport()
-								{
-									dm.setForceStart( true);
-								}
-							});
-
-					}else if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_NOT_FORCE_START )){
-
-						rs_async.dispatch(
-							new AERunnable()
-							{
-								@Override
-								public void
-								runSupport()
-								{
-									dm.setForceStart( false );
-								}
-							});
-					}
-
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_SCRIPT )){
-
-						final String script = getActionScript();
-
-						if ( script.length() > 0 ){
-
-							synchronized( batch ){
-								
-								if ( batch_depth > 0 ){
-							
-									batch.add( dm );
-									
-								}else{
-							
-									rs_async.dispatch(
-										new AERunnable()
+										@Override
+										public void
+										runSupport()
 										{
-											@Override
-											public void
-											runSupport()
-											{
-												TagManagerImpl.getSingleton().evalScript(
-													TagDownloadWithState.this,
-													script,
-													Arrays.asList( dm ),
-													"execAssign" );
+											if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_START )){
+	
+												dm.setStateQueued();
+	
+											}else{
+	
+												dm.resume();
 											}
-										});
-								}
+										}
+									});
+							}
+	
+						}else if ( 	isActionEnabled( TagFeatureExecOnAssign.ACTION_STOP ) ||
+									isActionEnabled( TagFeatureExecOnAssign.ACTION_PAUSE ) ||
+									isActionEnabled( TagFeatureExecOnAssign.ACTION_QUEUE )){
+	
+							int	dm_state = dm.getState();
+	
+							if ( 	dm_state != DownloadManager.STATE_STOPPED &&
+									dm_state != DownloadManager.STATE_STOPPING &&
+									dm_state != DownloadManager.STATE_ERROR ){
+	
+								rs_async.dispatch(
+									new AERunnable()
+									{
+										@Override
+										public void
+										runSupport()
+										{
+											if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_STOP )){
+	
+												dm.stopIt( DownloadManager.STATE_STOPPED, false, false );
+	
+											}else if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_QUEUE )){
+	
+												dm.stopIt( DownloadManager.STATE_QUEUED, false, false );
+	
+											}else{
+	
+												dm.pause( true );
+											}
+	
+											// recheck here in case it is an 'archive' action that requires
+											// download to be stopped
+	
+											checkMaximumTaggables();
+	
+										}
+									});
 							}
 						}
-					}
-
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_POST_MAGNET_URI )){
-
-						String chat = getPostMessageChannel();
-
-						if ( chat.length() > 0 ){
-
+	
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_FORCE_START )){
+	
 							rs_async.dispatch(
 								new AERunnable()
 								{
@@ -719,63 +664,129 @@ TagDownloadWithState
 									public void
 									runSupport()
 									{
-										String[] bits = chat.split( ":", 2 );
-										
-										String net = bits[0].startsWith( "Public")?AENetworkClassifier.AT_PUBLIC:AENetworkClassifier.AT_I2P;
-										
-										String key = bits[1].trim();
-										
-										SimpleTimer.addEvent(
-											"EOS:PM",
-											SystemTime.getOffsetTime( 250 ),
-											new TimerEventPerformer(){
+										dm.setForceStart( true);
+									}
+								});
+	
+						}else if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_NOT_FORCE_START )){
+	
+							rs_async.dispatch(
+								new AERunnable()
+								{
+									@Override
+									public void
+									runSupport()
+									{
+										dm.setForceStart( false );
+									}
+								});
+						}
+	
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_POST_MAGNET_URI )){
+	
+							String chat = getPostMessageChannel();
+	
+							if ( chat.length() > 0 ){
+	
+								rs_async.dispatch(
+									new AERunnable()
+									{
+										@Override
+										public void
+										runSupport()
+										{
+											String[] bits = chat.split( ":", 2 );
 											
-												final private long start = SystemTime.getMonotonousTime();
+											String net = bits[0].startsWith( "Public")?AENetworkClassifier.AT_PUBLIC:AENetworkClassifier.AT_I2P;
+											
+											String key = bits[1].trim();
+											
+											SimpleTimer.addEvent(
+												"EOS:PM",
+												SystemTime.getOffsetTime( 250 ),
+												new TimerEventPerformer(){
 												
-												@Override
-												public void perform(TimerEvent event){
-														
-													ChatInstance chat = BuddyPluginUtils.getChat(net, key);
+													final private long start = SystemTime.getMonotonousTime();
 													
-													if ( chat != null ){
-														
-														try{
-															if ( chat.isAvailable()){
+													@Override
+													public void perform(TimerEvent event){
 															
-																chat.sendMessage(  PluginCoreUtils.wrap( dm ));
-																
-															}else{
+														ChatInstance chat = BuddyPluginUtils.getChat(net, key);
 														
-																if ( SystemTime.getMonotonousTime() - start >= 10*60*1000 ){
-																	
-																	Debug.out( "EOS:PM Abandoned sending of magnet to " + chat );
+														if ( chat != null ){
+															
+															try{
+																if ( chat.isAvailable()){
+																
+																	chat.sendMessage(  PluginCoreUtils.wrap( dm ));
 																	
 																}else{
-																
-																	SimpleTimer.addEvent( "EOS:PM", SystemTime.getOffsetTime( 5000 ), this );
+															
+																	if ( SystemTime.getMonotonousTime() - start >= 10*60*1000 ){
+																		
+																		Debug.out( "EOS:PM Abandoned sending of magnet to " + chat );
+																		
+																	}else{
+																	
+																		SimpleTimer.addEvent( "EOS:PM", SystemTime.getOffsetTime( 5000 ), this );
+																	}
 																}
-															}
-														}finally{
-															
-															if ( chat.getReferenceCount() > 1 ){
-															
-																chat.destroy();
+															}finally{
+																
+																if ( chat.getReferenceCount() > 1 ){
+																
+																	chat.destroy();
+																}
 															}
 														}
 													}
-												}
-											});
-										
-									}
-								});
+												});
+											
+										}
+									});
+							}
 						}
-					}
-				
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_APPLY_OPTIONS_TEMPLATE )){
+					
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_APPLY_OPTIONS_TEMPLATE )){
+		
+							OptionsTemplateHandler handler = getOptionsTemplateHandler();
+		
+							if ( handler.isActive()){
+								rs_async.dispatch(
+									new AERunnable()
+									{
+										@Override
+										public void
+										runSupport()
+										{
+											handler.applyTo( dm );
+										}
+									});
+							}
+						}
+						
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_MOVE_INIT_SAVE_LOC )){
+						
+							if ( getTagType().hasTagTypeFeature( TagFeature.TF_FILE_LOCATION )){
+								
+								TagFeatureFileLocation fl = (TagFeatureFileLocation)this;
+								
+								if ( fl.supportsTagInitialSaveFolder()){
+									
+									File f = fl.getTagInitialSaveFolder();
+									
+									if ( f != null ){
+										
+										moveDownload( dm, fl );
+									}
+								}
+							}
+						}
+						
+
 	
-						OptionsTemplateHandler handler = getOptionsTemplateHandler();
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_HOST )){
 	
-						if ( handler.isActive()){
 							rs_async.dispatch(
 								new AERunnable()
 								{
@@ -783,29 +794,39 @@ TagDownloadWithState
 									public void
 									runSupport()
 									{
-										handler.applyTo( dm );
+										try{
+											CoreFactory.getSingleton().getTrackerHost().hostTorrent( dm.getTorrent(), true, false);
+											
+										}catch( Throwable e ){
+											
+											Debug.out( e );
+										}
+									}
+								});
+						}
+						
+						if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_PUBLISH )){
+	
+							rs_async.dispatch(
+								new AERunnable()
+								{
+									@Override
+									public void
+									runSupport()
+									{
+										try{
+											CoreFactory.getSingleton().getTrackerHost().publishTorrent( dm.getTorrent());
+											
+										}catch( Throwable e ){
+											
+											Debug.out( e );
+										}
 									}
 								});
 						}
 					}
 					
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_MOVE_INIT_SAVE_LOC )){
-					
-						if ( getTagType().hasTagTypeFeature( TagFeature.TF_FILE_LOCATION )){
-							
-							TagFeatureFileLocation fl = (TagFeatureFileLocation)this;
-							
-							if ( fl.supportsTagInitialSaveFolder()){
-								
-								File f = fl.getTagInitialSaveFolder();
-								
-								if ( f != null ){
-									
-									moveDownload( dm, fl );
-								}
-							}
-						}
-					}
+						// these actions are allowed for magnet downloads
 					
 					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_ASSIGN_TAGS )){
 						
@@ -856,45 +877,38 @@ TagDownloadWithState
 								});
 						}
 					}
-
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_HOST )){
-
-						rs_async.dispatch(
-							new AERunnable()
-							{
-								@Override
-								public void
-								runSupport()
-								{
-									try{
-										CoreFactory.getSingleton().getTrackerHost().hostTorrent( dm.getTorrent(), true, false);
-										
-									}catch( Throwable e ){
-										
-										Debug.out( e );
-									}
-								}
-							});
-					}
 					
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_PUBLISH )){
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_SCRIPT )){
+						
+						final String script = getActionScript();
 
-						rs_async.dispatch(
-							new AERunnable()
-							{
-								@Override
-								public void
-								runSupport()
-								{
-									try{
-										CoreFactory.getSingleton().getTrackerHost().publishTorrent( dm.getTorrent());
-										
-									}catch( Throwable e ){
-										
-										Debug.out( e );
-									}
+						if ( script.length() > 0 ){
+
+							synchronized( batch ){
+								
+								if ( batch_depth > 0 ){
+							
+									batch.add( dm );
+									
+								}else{
+							
+									rs_async.dispatch(
+										new AERunnable()
+										{
+											@Override
+											public void
+											runSupport()
+											{
+												TagManagerImpl.getSingleton().evalScript(
+													TagDownloadWithState.this,
+													script,
+													Arrays.asList( dm ),
+													"execAssign" );
+											}
+										});
 								}
-							});
+							}
+						}
 					}
 				}
 			}
@@ -977,11 +991,20 @@ TagDownloadWithState
 	{
 		synchronized( rate_lock ){
 
+			int[] ud_rate_lock = (int[])manager.getUserData( rate_lock );
+			
+			if ( ud_rate_lock == null ){
+				
+				ud_rate_lock = new int[]{ 0 };
+				
+				manager.setUserData( rate_lock, ud_rate_lock );
+			}
+			
 			if ( added ){
 
-				if ( manager.getUserData( rate_lock ) == null ){
+				if ( ud_rate_lock[0] == 0 ){
 
-					manager.setUserData( rate_lock, "" );
+					ud_rate_lock[0] = 1;
 
 					manager.addPeerListener( peer_listener, true );
 
@@ -991,9 +1014,9 @@ TagDownloadWithState
 				}
 			}else{
 
-				if ( manager.getUserData( rate_lock ) != null ){
+				if ( ud_rate_lock[0] == 1 ){
 
-					manager.setUserData( rate_lock, null );
+					ud_rate_lock[0] = 0;
 
 					manager.removeRateLimiter( upload_limiter, true );
 
@@ -1531,6 +1554,32 @@ TagDownloadWithState
 		checkFPSeeding();
 	}
 	
+	@Override
+	public boolean
+	getNotFirstPrioritySeeding()
+	{
+		return( not_fp_seeding );
+	}
+
+	@Override
+	public void
+	setNotFirstPrioritySeeding(
+		boolean		b )
+	{
+		if ( b == not_fp_seeding ){
+
+			return;
+		}
+
+		not_fp_seeding	= b;
+
+		writeBooleanAttribute( AT_RATELIMIT_NOT_FP_SEEDING, b );
+
+		getTagType().fireMetadataChanged( this );
+
+		checkFPSeeding();
+	}
+	
 	public void
 	setPreventDelete(
 		boolean		b )
@@ -1822,12 +1871,12 @@ TagDownloadWithState
 	private void
 	checkFPSeeding()
 	{
-		if ( fp_seeding ){
+		if ( fp_seeding || not_fp_seeding ){
 							
-			fp_seeding_ever = true;
+			fp_or_not_seeding_ever = true;
 		}
 
-		if ( !fp_seeding_ever ){
+		if ( !fp_or_not_seeding_ever ){
 			
 			return;
 		}
@@ -1836,25 +1885,23 @@ TagDownloadWithState
 
 		Iterator<DownloadManager> it = dms.iterator();
 
-			// don't pause incomplete downloads!
-
 		while( it.hasNext()){
 
 			DownloadManager dm = it.next();
 
-			updateFPSeeding( dm, fp_seeding );
+			updateFPSeeding( dm, fp_seeding, not_fp_seeding );
 		}
 	}
 	
 	private void
 	updateFPSeeding(
 		DownloadManager		dm,
-		boolean				fp_seed )
-	
+		boolean				fp_seed,
+		boolean				not_fp_seed )
 	{
-		if ( fp_seed ){
+		if ( fp_seed || not_fp_seed ){
 			
-			fp_seeding_ever = true;
+			fp_or_not_seeding_ever = true;
 		}
 		
 		synchronized( FP_DL_KEY ){
@@ -1885,6 +1932,39 @@ TagDownloadWithState
 						dm.setUserData( FP_DL_KEY, null );
 						
 						dm.getDownloadState().setTransientFlag( DownloadManagerState.TRANSIENT_FLAG_TAG_FP, false );
+					}
+				}
+			}
+		}
+		
+		synchronized( NOT_FP_DL_KEY ){
+			
+			Map<DownloadManager,String> map = (Map<DownloadManager,String>)dm.getUserData( NOT_FP_DL_KEY );
+
+			if ( not_fp_seed ){
+				
+				if ( map == null ){
+					
+					map = new IdentityHashMap<>();
+					
+					dm.setUserData( NOT_FP_DL_KEY, map );
+					
+					dm.getDownloadState().setTransientFlag( DownloadManagerState.TRANSIENT_FLAG_TAG_NOT_FP, true );
+				}
+				
+				map.put( dm, "" );
+				
+			}else{
+				
+				if ( map != null ){
+					
+					map.remove( dm );
+					
+					if ( map.isEmpty()){
+						
+						dm.setUserData( NOT_FP_DL_KEY, null );
+						
+						dm.getDownloadState().setTransientFlag( DownloadManagerState.TRANSIENT_FLAG_TAG_NOT_FP, false );
 					}
 				}
 			}
@@ -2839,7 +2919,7 @@ TagDownloadWithState
 
 				DownloadManager dm = it.next();
 
-				if ( dm.isPersistent()){
+				if ( dm.isPersistent() || ( dm.isMetadataDownload() && removal_strategy != RS_ARCHIVE )){
 
 					it.remove();
 

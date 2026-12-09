@@ -58,6 +58,7 @@ import com.biglybt.core.logging.LogAlert;
 import com.biglybt.core.logging.LogEvent;
 import com.biglybt.core.logging.LogIDs;
 import com.biglybt.core.logging.Logger;
+import com.biglybt.core.lws.LightWeightSeedManager;
 import com.biglybt.core.nat.NATTraverser;
 import com.biglybt.core.networkmanager.NetworkManager;
 import com.biglybt.core.networkmanager.admin.NetworkAdmin;
@@ -350,6 +351,8 @@ CoreImpl
 	
 			PeerManager.getSingleton();
 	
+			LightWeightSeedManager.getSingleton();
+			
 			if (DEBUG_STARTUPTIME) {
 				logTime("Init PeerManager");
 			}
@@ -599,7 +602,7 @@ CoreImpl
 								}
 	
 								@Override
-								public int
+								public long
 								getCurrentDataUploadSpeed(
 									int	average_period )
 								{
@@ -629,7 +632,7 @@ CoreImpl
 		                        }
 	
 		                        @Override
-		                        public int
+		                        public long
 		                        getCurrentDataDownloadSpeed(
 		                        	int	average_period )
 		                        {
@@ -642,18 +645,18 @@ CoreImpl
 		                        }
 	
 		                        @Override
-		                        public int
+		                        public long
 								getCurrentUploadLimit()
 								{
 									String key = TransferSpeedValidator.getActiveUploadParameter( global_manager );
 	
-									int	k_per_second = COConfigurationManager.getIntParameter( key );
+									long	k_per_second = COConfigurationManager.getLongParameter( key );
 	
-									int	bytes_per_second;
+									long	bytes_per_second;
 	
 									if ( k_per_second == 0 ){
 	
-										bytes_per_second = Integer.MAX_VALUE;
+										bytes_per_second = Long.MAX_VALUE;
 	
 									}else{
 	
@@ -666,15 +669,15 @@ CoreImpl
 								@Override
 								public void
 								setCurrentUploadLimit(
-									int		bytes_per_second )
+									long		bytes_per_second )
 								{
 									if ( bytes_per_second != getCurrentUploadLimit()){
 	
 										String key = TransferSpeedValidator.getActiveUploadParameter( global_manager );
 	
-										int	k_per_second;
+										long	k_per_second;
 	
-										if ( bytes_per_second == Integer.MAX_VALUE ){
+										if ( bytes_per_second == Integer.MAX_VALUE ||  bytes_per_second == Long.MAX_VALUE){
 	
 											k_per_second	= 0;
 	
@@ -693,7 +696,7 @@ CoreImpl
 								}
 	
 								@Override
-								public int
+								public long
 								getCurrentDownloadLimit()
 								{
 									return( TransferSpeedValidator.getGlobalDownloadRateLimitBytesPerSecond());
@@ -702,9 +705,9 @@ CoreImpl
 								@Override
 								public void
 								setCurrentDownloadLimit(
-									int		bytes_per_second )
+									long		bytes_per_second )
 								{
-									if ( bytes_per_second == Integer.MAX_VALUE ){
+									if ( bytes_per_second == Integer.MAX_VALUE || bytes_per_second == Long.MAX_VALUE){
 	
 										bytes_per_second = 0;
 									}
@@ -727,9 +730,9 @@ CoreImpl
 									return(
 										new Object[]{
 											up_key,
-											new Integer( COConfigurationManager.getIntParameter( up_key )),
+											new Long( COConfigurationManager.getLongParameter( up_key )),
 											down_key,
-											new Integer( COConfigurationManager.getIntParameter( down_key )),
+											new Long( COConfigurationManager.getLongParameter( down_key )),
 										});
 								}
 	
@@ -756,12 +759,12 @@ CoreImpl
 	
 										if ( do_up ){
 	
-											COConfigurationManager.setParameter((String)bits[0], ((Integer)bits[1]).intValue());
+											COConfigurationManager.setParameter((String)bits[0], ((Number)bits[1]).longValue());
 										}
 	
 										if ( do_down ){
 	
-											COConfigurationManager.setParameter((String)bits[2], ((Integer)bits[3]).intValue());
+											COConfigurationManager.setParameter((String)bits[2], ((Number)bits[3]).longValue());
 										}
 	
 									}finally{
@@ -2458,6 +2461,7 @@ CoreImpl
 			new String[]{
 					"On Downloading Complete Do",
 					"On Seeding Complete Do",
+					ConfigKeys.StartupShutdown.ICFG_STOP_DATE_TIME,
 					"Auto Restart When Idle"
 			},
 			new ParameterListener()
@@ -2471,6 +2475,8 @@ CoreImpl
 				{
 					String	dl_act = COConfigurationManager.getStringParameter( "On Downloading Complete Do" );
 					String	se_act = COConfigurationManager.getStringParameter( "On Seeding Complete Do" );
+
+					long	close_timer = COConfigurationManager.getLongParameter( ConfigKeys.StartupShutdown.ICFG_STOP_DATE_TIME );
 										
 					int		restart_after = COConfigurationManager.getIntParameter( "Auto Restart When Idle" );
 
@@ -2489,7 +2495,7 @@ CoreImpl
 							ca_last_time_seeding	= -1;
 						}
 
-						if ( dl_nothing && se_nothing && restart_after == 0 ){
+						if ( dl_nothing && se_nothing && close_timer <= 0 &&  restart_after == 0 ){
 
 							if ( timer_event != null ){
 
@@ -2938,7 +2944,7 @@ CoreImpl
 
 			if ( ca_last_time_downloading >= 0 && !is_downloading && now - ca_last_time_downloading >= 30*1000 ){
 
-				executeInternalCloseAction( true, true, dl_act, null );
+				executeInternalCloseAction( true, TT_DOWNLOADING, dl_act, null );
 			}
 		}
 
@@ -2948,8 +2954,22 @@ CoreImpl
 
 			if ( ca_last_time_seeding >= 0 && !is_seeding && now - ca_last_time_seeding >= 30*1000 ){
 
-				executeInternalCloseAction( true, false, se_act, null );
+				executeInternalCloseAction( true, TT_SEEDING, se_act, null );
 			}
+		}
+		
+		long	close_timer = COConfigurationManager.getLongParameter( ConfigKeys.StartupShutdown.ICFG_STOP_DATE_TIME );
+
+		if ( close_timer > 0 && close_timer <= SystemTime.getCurrentTime()){
+			
+				// always reset as if the user aborts we don't want to be immediately 
+				// re-triggering
+			
+			COConfigurationManager.setParameter( ConfigKeys.StartupShutdown.ICFG_STOP_DATE_TIME, 0 );
+			
+			String	ti_act = COConfigurationManager.getStringParameter( ConfigKeys.StartupShutdown.SCFG_STOP_DATE_TIME_DO );
+			
+			executeInternalCloseAction( true, TT_TIMER, ti_act, null );
 		}
 	}
 
@@ -2959,13 +2979,13 @@ CoreImpl
 		String		action,
 		String		reason )
 	{
-		executeInternalCloseAction( false, false, action, reason );
+		executeInternalCloseAction( false, TT_INTERNAL, action, reason );
 	}
 
 	private void
 	executeInternalCloseAction(
 		final boolean	obey_reset,
-		final boolean	download_trigger,
+		final int		trigger_type,
 		final String	action,
 		final String	reason )
 	{
@@ -2974,7 +2994,7 @@ CoreImpl
 		ca_last_time_downloading	= -1;
 		ca_last_time_seeding		= -1;
 
-		String type_str		= reason==null?MessageText.getString( download_trigger?"core.shutdown.dl":"core.shutdown.se"):reason;
+		String type_str		= reason==null?MessageText.getString( TT_RES_IDS[trigger_type]):reason;
 		String action_str 	= MessageText.getString( "ConfigView.label.stop." + action );
 
 		String message =
@@ -3019,13 +3039,25 @@ CoreImpl
 			}
 		}
 
-		executeCloseActionSupport( obey_reset, download_trigger, action, reason );
+		executeCloseActionSupport( obey_reset, trigger_type, action, reason );
 	}
 
+	static final int TT_DOWNLOADING	= 0;
+	static final int TT_SEEDING		= 1;
+	static final int TT_TIMER		= 2;
+	static final int TT_INTERNAL	= 3;
+	
+	static final String[] TT_RES_IDS = {
+			"core.shutdown.dl",
+			"core.shutdown.se",
+			"core.shutdown.ti",
+			"core.shutdown.in" 
+	};
+			
 	private void
 	executeCloseActionSupport(
 		final boolean	obey_reset,
-		final boolean	download_trigger,
+		final int		trigger_type,
 		final String	action,
 		final String	reason )
 	{
@@ -3038,11 +3070,11 @@ CoreImpl
 
 		if ( reset ){
 
-			if ( download_trigger ){
+			if ( trigger_type ==  TT_DOWNLOADING ){
 
 				COConfigurationManager.setParameter( "On Downloading Complete Do", "Nothing" );
 
-			}else{
+			}else if (  trigger_type ==  TT_SEEDING ){
 
 				COConfigurationManager.setParameter( "On Seeding Complete Do", "Nothing" );
 			}
@@ -3057,7 +3089,22 @@ CoreImpl
 				public void
 				runSupport()
 				{
-					Logger.log( new LogEvent(LOGID, "Executing close action '" + action + "' due to " + (download_trigger?"downloading":"seeding") + " completion" ));
+					String trigger_str;
+					
+					if ( trigger_type == TT_TIMER ){
+						
+						trigger_str = "timer expiry";
+						
+					}else if ( trigger_type == TT_INTERNAL ){
+						
+						trigger_str = "internal event";
+						
+					}else{
+					
+						trigger_str = (trigger_type==TT_DOWNLOADING?"downloading":"seeding") + " completion";
+					}
+					
+					Logger.log( new LogEvent(LOGID, "Executing close action '" + action + "' due to " + trigger_str ));
 
 						// quit vuze -> quit
 						// shutdown computer -> quit vuze + shutdown
@@ -3090,16 +3137,24 @@ CoreImpl
 
 						String script;
 
-						if ( download_trigger ){
+						if ( trigger_type ==  TT_DOWNLOADING ){
 
 							script = COConfigurationManager.getStringParameter( "On Downloading Complete Script", "" );
 
-						}else{
+						}else if (  trigger_type ==  TT_SEEDING ){
 
 							script = COConfigurationManager.getStringParameter( "On Seeding Complete Script", "" );
+							
+						}else if (  trigger_type ==  TT_TIMER ){
+							
+							script = COConfigurationManager.getStringParameter( ConfigKeys.StartupShutdown.SCFG_STOP_DATE_TIME_SCRIPT, "" );
+							
+						}else{
+							
+							script = "";
 						}
 
-						executeScript( script, action, download_trigger );
+						executeScript( script, action, trigger_type );
 
 					}else{
 
@@ -3115,7 +3170,7 @@ CoreImpl
 	executeScript(
 		String		script,
 		String		action,
-		boolean		download_trigger )
+		int			trigger_type )
 	{
 		String script_type = "";
 
@@ -3190,7 +3245,7 @@ CoreImpl
 
 						bindings.put( "intent", intent );
 
-						bindings.put( "is_downloading_complete", download_trigger);
+						bindings.put( "is_downloading_complete", (trigger_type==TT_DOWNLOADING ));
 
 						p.eval( script, bindings );
 
@@ -3267,7 +3322,20 @@ CoreImpl
 	
 			if ( run_it ){
 	
-				task.run( op );
+				while( true ){
+				
+					if ( task.runOperation( op )){
+						
+						break;
+					}
+					
+					try{
+						Thread.sleep( 50 );
+						
+					}catch( Throwable e ){
+						
+					}
+				}
 			}
 		}finally{
 			

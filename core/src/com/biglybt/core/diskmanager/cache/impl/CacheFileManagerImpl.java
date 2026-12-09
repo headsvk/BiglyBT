@@ -36,6 +36,7 @@ import com.biglybt.core.logging.Logger;
 import com.biglybt.core.torrent.TOTorrent;
 import com.biglybt.core.torrent.TOTorrentFile;
 import com.biglybt.core.util.*;
+import com.biglybt.core.util.StringInterner.FileKey;
 
 public class
 CacheFileManagerImpl
@@ -225,7 +226,7 @@ CacheFileManagerImpl
 	public CacheFile
 	createFile(
 		final CacheFileOwner	owner,
-		File					file,
+		StringInterner.FileKey	file,
 		int						type,
 		boolean					force )
 
@@ -268,6 +269,19 @@ CacheFileManagerImpl
 						getControlFileDir( )
 						{
 							return( owner.getCacheFileControlFileDir( ));
+						}
+						@Override
+						public FileKey 
+						getFileLink(
+							FileKey file )
+						{
+							return( owner.getCacheFileLink(file));
+						}
+						@Override
+						public long 
+						getFileAllocationStrategy()
+						{
+							return( owner.getFileAllocationStrategy());
 						}
 					}, file, fm_type, force );
 
@@ -844,16 +858,16 @@ CacheFileManagerImpl
 	{
 		TOTorrentFile	tf = file.getTorrentFile();
 
-		if ( tf != null && torrent_to_cache_file_map.get( tf ) != null ){
+		try{
+			this_mon.enter();
 
-			try{
-				this_mon.enter();
+			if ( tf != null && torrent_to_cache_file_map.get( tf ) != null ){
 
 				torrent_to_cache_file_map.remove( tf );
-
-			}finally{
-				this_mon.exit();
 			}
+		}finally{
+			
+			this_mon.exit();
 		}
 	}
 
@@ -1036,14 +1050,5 @@ CacheFileManagerImpl
 
 			writer.exdent();
 		}
-	}
-
-	@Override
-	public void
-	setFileLinks(
-		TOTorrent		torrent,
-		LinkFileMap		links )
-	{
-		file_manager.setFileLinks( torrent, links );
 	}
 }

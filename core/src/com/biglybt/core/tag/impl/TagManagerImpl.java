@@ -27,6 +27,7 @@ import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.biglybt.core.Core;
 import com.biglybt.core.CoreComponent;
@@ -46,6 +47,7 @@ import com.biglybt.core.logging.LogAlert;
 import com.biglybt.core.logging.Logger;
 import com.biglybt.core.tag.*;
 import com.biglybt.core.tag.TagFeatureProperties.TagProperty;
+import com.biglybt.core.tag.TagTypeListener.TagEvent;
 import com.biglybt.core.tag.impl.TagTypeBase.TagGroupImpl;
 import com.biglybt.core.torrent.TOTorrent;
 import com.biglybt.core.util.*;
@@ -56,6 +58,7 @@ import com.biglybt.core.vuzefile.VuzeFileHandler;
 import com.biglybt.core.vuzefile.VuzeFileProcessor;
 import com.biglybt.core.xml.util.XMLEscapeWriter;
 import com.biglybt.core.xml.util.XUXmlWriter;
+import com.biglybt.pif.PluginAdapter;
 import com.biglybt.pif.PluginInterface;
 import com.biglybt.pif.PluginManager;
 import com.biglybt.pif.disk.DiskManagerFileInfo;
@@ -752,6 +755,13 @@ TagManagerImpl
 
 	private boolean		js_plugin_install_tried;
 
+	private AtomicInteger	metadata_name_mutation_count = new AtomicInteger();
+	private volatile int	name_to_tags_map_moc;
+	
+	private volatile Map<String,List<Tag>>	name_to_tags_raw_map		= null;
+	private volatile Map<String,List<Tag>>	name_to_tags_localized_map	= null;
+
+	
 	private
 	TagManagerImpl()
 	{
@@ -897,7 +907,37 @@ TagManagerImpl
 				started(
 					Core core )
 				{
-					core.getPluginManager().getDefaultPluginInterface().getDownloadManager().getGlobalDownloadEventNotifier().addCompletionListener( TagManagerImpl.this);
+					PluginInterface pi = core.getPluginManager().getDefaultPluginInterface();
+					
+					pi.getDownloadManager().getGlobalDownloadEventNotifier().addCompletionListener( TagManagerImpl.this);
+					
+					pi.addListener(
+						new PluginAdapter()
+						{
+							@Override
+							public void 
+							initializationComplete()
+							{
+								SimpleTimer.addPeriodicEvent(
+										"TM:Sync",
+										30*1000,
+										new TimerEventPerformer()
+										{
+											@Override
+											public void
+											perform(
+												TimerEvent event)
+											{
+												for ( TagType tt: tag_types ){
+
+													((TagTypeBase)tt).sync();
+												}
+												
+												auto_tracker.sync();
+											}
+										});
+							}
+						});
 				}
 
 				@Override
@@ -1007,7 +1047,9 @@ TagManagerImpl
 
 									TagFeatureFileLocation tag = TagUtils.selectInitialDownloadLocation(tags);
 
-									if ( tag != null ){
+									boolean is_md = manager.getDownloadState().getFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD );
+
+									if ( tag != null && !is_md ){
 										
 										long	options = tag.getTagInitialSaveOptions();
 
@@ -1065,25 +1107,6 @@ TagManagerImpl
 					Core core )
 				{
 					destroy();
-				}
-			});
-
-		SimpleTimer.addPeriodicEvent(
-			"TM:Sync",
-			30*1000,
-			new TimerEventPerformer()
-			{
-				@Override
-				public void
-				perform(
-					TimerEvent event)
-				{
-					for ( TagType tt: tag_types ){
-
-						((TagTypeBase)tt).sync();
-					}
-					
-					auto_tracker.sync();
 				}
 			});
 	}
@@ -1280,17 +1303,19 @@ TagManagerImpl
 													}
 
 													@Override
-													public void
-													run(
-															CoreOperation operation)
+													public boolean
+													runOperation(
+														CoreOperation operation)
 													{
 														try{
-															manager.copyDataFiles( new_loc, cb );
+															manager.copyDataFiles( new_loc, null, cb );
 
 														}catch( Throwable e ){
 
 															throw( new RuntimeException( e ));
 														}
+														
+														return( true );
 													}
 
 													@Override
@@ -1311,23 +1336,7 @@ TagManagerImpl
 										}
 
 										throw( new DownloadManagerException( "Copy failed", e ));
-									}
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
-									
+									}									
 									
 									Logger.logTextResource(
 										new LogAlert(
@@ -1614,6 +1623,16 @@ TagManagerImpl
 		TagTypeDownloadInternal ttdi = new TagTypeDownloadInternal( resolver );
 	}
 
+	protected void
+	metaDataChanged(
+		int		subtype )
+	{
+		if ( subtype == TagEvent.EST_METADATA_NAME_CHANGED ){
+					
+			metadata_name_mutation_count.incrementAndGet();
+		}
+	}
+	
 	private void
 	removeTaggable(
 		TaggableResolver	resolver,
@@ -1709,10 +1728,21 @@ TagManagerImpl
 		Tag			tag,
 		Taggable	tagged )
 	{
+		tagged.updateTagMutationCount();
+		
 		int tt = tag_type.getTagType();
 
 		if ( tt == TagType.TT_DOWNLOAD_MANUAL && tagged instanceof DownloadManager ){
 
+			DownloadManager dm = (DownloadManager)tagged;
+
+			boolean is_md = dm.getDownloadState().getFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD );
+			
+			if ( is_md ){
+				
+				return;
+			}
+			
 			TagFeatureFileLocation fl = (TagFeatureFileLocation)tag;
 			
 				// hack to support initial-save-location logic when a user manually assigns a tag and the download
@@ -1724,8 +1754,6 @@ TagManagerImpl
 					File save_loc = fl.getTagInitialSaveFolder();
 
 					if ( save_loc != null ){
-
-						DownloadManager dm = (DownloadManager)tagged;
 
 						if ( dm.getState() == DownloadManager.STATE_STOPPED ){
 
@@ -1787,9 +1815,7 @@ TagManagerImpl
 					File ass_loc = fl.getTagMoveOnAssignFolder();
 		
 					if ( ass_loc != null ){
-		
-						DownloadManager dm = (DownloadManager)tagged;
-		
+				
 						TOTorrent torrent = dm.getTorrent();
 	
 						if ( torrent != null ){
@@ -1893,6 +1919,8 @@ TagManagerImpl
 		Tag			tag,
 		Taggable	tagged )
 	{
+		tagged.updateTagMutationCount();
+		
 		int tt = tag_type.getTagType();
 
 			// as above
@@ -1917,19 +1945,50 @@ TagManagerImpl
 		}
 	}
 
+	private static final String TTP_TAGS_FOR_TAGGABLE_CACHE = "TagManagerImpl::tags_for_taggable_cache";
+
 	@Override
 	public List<Tag>
 	getTagsForTaggable(
 		Taggable	taggable )
 	{
-		Set<Tag>	result = new HashSet<>();
+		int mut = TagTypeBase.getTagAndTaggableMut();
+		
+		Object[] cache = (Object[])taggable.getTaggableTransientProperty( TTP_TAGS_FOR_TAGGABLE_CACHE );
+		
+		if ( cache != null ){
+			
+			if (((Integer)cache[0]) == mut ){
+				
+				return((List<Tag>)cache[1]);
+			}
+		}
+		
+		List<Tag>	result = null;
 
 		for ( TagType tt: tag_types ){
 
-			result.addAll( tt.getTagsForTaggable( taggable ));
+			List<Tag> tags = tt.getTagsForTaggable( taggable );
+			
+			if ( !tags.isEmpty()){
+			
+				if ( result == null ){
+					
+					result = new ArrayList<>();
+				}
+				
+				result.addAll( tags );
+			}
 		}
 
-		return(new ArrayList<>(result));
+		if ( result == null ){
+		
+			result = Collections.emptyList();
+		}
+		
+		taggable.setTaggableTransientProperty( TTP_TAGS_FOR_TAGGABLE_CACHE, new Object[]{ mut, result });
+		
+		return( result );
 	}
 
 	@Override
@@ -1938,17 +1997,15 @@ TagManagerImpl
 		int			tag_type,
 		Taggable	taggable )
 	{
-		Set<Tag>	result = new HashSet<>();
-
 		for ( TagType tt: tag_types ){
 
 			if ( tt.getTagType() == tag_type ){
 
-				result.addAll( tt.getTagsForTaggable( taggable ));
+				return( tt.getTagsForTaggable( taggable ));
 			}
 		}
 
-		return(new ArrayList<>(result));
+		return( Collections.emptyList());
 	}
 
 	@Override
@@ -1957,44 +2014,103 @@ TagManagerImpl
 		int[]		tts,
 		Taggable	taggable )
 	{
-		Set<Tag>	result = new HashSet<>();
-
-		Set<Integer>	tt_set = new HashSet<>();
+		List<Tag> result = null;
 		
 		for ( int tt: tts ){
-			
-			tt_set.add( tt );
-		}
+
+			TagType tag_type = getTagType( tt );
 		
-		for ( TagType tt: tag_types ){
-
-			if ( tt_set.contains( tt.getTagType())){
-
-				result.addAll( tt.getTagsForTaggable( taggable ));
+			if ( tag_type != null ){
+				
+				List<Tag> temp = tag_type.getTagsForTaggable( taggable );
+				
+				if ( !temp.isEmpty()){
+					
+					if ( result == null ){
+						
+						result = new ArrayList<>();
+					}
+					
+					result.addAll( temp );
+				}
 			}
 		}
 
-		return(new ArrayList<>(result));
+		if ( result == null ){
+			
+			return( Collections.emptyList());
+			
+		}else{
+			
+			return( result );
+		}
 	}
-	
+		
 	@Override
 	public List<Tag> 
 	getTagsByName(
-		String name, 
-		boolean is_localized)
+		String		name, 
+		boolean		is_localized )
 	{
-		List<Tag>	result = new ArrayList<Tag>();
-
-		for ( TagType tt: tag_types ){
-
-			Tag t = tt.getTag( name, is_localized );
-			
-			if ( t != null ){
+		Map<String,List<Tag>> map = is_localized?name_to_tags_localized_map:name_to_tags_raw_map;
+		
+		int tag_mut = TagTypeBase.getTagMut();
+		
+		int md_mut = metadata_name_mutation_count.get();
+		
+		int mut = tag_mut + md_mut;
 				
-				result.add( t );
+		if ( map == null || mut != name_to_tags_map_moc ){
+		
+			Map<String,List<Tag>> raw_map		= new HashMap<>();
+			Map<String,List<Tag>> localized_map	= new HashMap<>();
+				
+			map = is_localized?localized_map:raw_map;
+			
+			for ( TagType tt: getTagTypes()){
+				
+				for ( Tag t: tt.getTags()){
+					
+					String name_raw			= t.getTagName( false );
+					String name_localized	= t.getTagName( true );
+					
+					List<Tag> tags_raw = raw_map.get( name_raw );
+					
+					if ( tags_raw == null ){
+						
+						tags_raw = new ArrayList<>(1);
+						
+						raw_map.put( name_raw,  tags_raw );
+					}
+					
+					tags_raw.add( t );
+					
+					List<Tag> tags_localized = localized_map.get( name_localized );
+					
+					if ( tags_localized == null ){
+						
+						tags_localized = new ArrayList<>(1);
+						
+						localized_map.put( name_localized,  tags_localized );
+					}
+					
+					tags_localized.add( t );
+				}
 			}
+			
+			name_to_tags_raw_map		= raw_map;
+			name_to_tags_localized_map	= localized_map;
+			
+			name_to_tags_map_moc		= mut;
 		}
-
+		
+		List<Tag> result = map.get( name );
+		
+		if ( result == null ){
+			
+			result = Collections.emptyList();
+		}
+		
 		return( result );
 	}
 	
@@ -2576,7 +2692,7 @@ TagManagerImpl
 			return;
 		}
 
-		if ( tag.isRemoved() && type != CU_TAG_REMOVE ){
+		if ( tag.isTagRemoved() && type != CU_TAG_REMOVE ){
 
 			return;
 		}
@@ -2600,7 +2716,7 @@ TagManagerImpl
 			int				type	= (Integer)update[0];
 			TagWithState	tag 	= (TagWithState)update[1];
 
-			if ( tag.isRemoved()){
+			if ( tag.isTagRemoved()){
 
 				type = CU_TAG_REMOVE;
 			}

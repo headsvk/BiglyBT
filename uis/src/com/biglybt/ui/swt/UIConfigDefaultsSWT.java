@@ -47,6 +47,7 @@ public class UIConfigDefaultsSWT
 		def.addParameter("GUI Refresh", 500);
 		def.addParameter("Graphics Update", 4);
 		def.addParameter("ReOrder Delay", 4);
+		def.addParameter("Filter Debounce ms", 300);
 		def.addParameter("Refresh When Inactive", 2);
 		def.addParameter("GUI Refresh Disable When Minimized", false );
 		def.addParameter("Send Version Info", true);
@@ -112,6 +113,7 @@ public class UIConfigDefaultsSWT
 		def.addParameter("Status Area Show NAT", true);
 		def.addParameter("Status Area Show DDB", true);
 		def.addParameter("Status Area Show IPF", true);
+		def.addParameter("Status Area Show NI", false);
 		def.addParameter("Status Area Show RIP", true);
 
 		def.addParameter("status.rategraphs", Utils.getUserMode() > 0);
@@ -220,7 +222,7 @@ public class UIConfigDefaultsSWT
 		def.addParameter("Table.tooltip.truncate", true);
 		def.addParameter("Table.sort.intuitive", false);
 		def.addParameter("Table.filter.confusable", true );
-		def.addParameter("Table Header Gradient Fill", true);
+		def.addParameter("Table Header Gradient Fill", false);	// parg switched default to false as we don't do the "3d" l&f these days and more visible selection
 		def.addParameter("Dark Table Colors", false );
 		def.addParameter("Dark Misc Colors", false );
 		def.addParameter("Gradient Fill Selection", true );
@@ -333,6 +335,7 @@ public class UIConfigDefaultsSWT
 	    def.addParameter( "Side Bar Indent Expanders", true );
 	    def.addParameter( "Side Bar Compact View", false );
 	    def.addParameter( "Side Bar Hide Left Icon", false );
+	    def.addParameter( "Side Bar Hidden Add To Dash", false );
 	    
 		String orderDef = "";
 		for (int i=0;i<MultipleDocumentInterface.SIDEBAR_HEADER_ORDER_DEFAULT.length;i++){

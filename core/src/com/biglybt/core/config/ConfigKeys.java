@@ -18,8 +18,16 @@
 
 package com.biglybt.core.config;
 
+import com.biglybt.core.config.impl.ConfigurationDefaults;
+
 public final class ConfigKeys {
 	public static final String ICFG_USER_MODE = "User Mode";
+
+	public static final String	CA_NOTHING		= "Nothing";
+	public static final String	CA_QUIT_VUZE	= "QuitVuze";
+	public static final String	CA_SLEEP		= "Sleep";
+	public static final String	CA_HIBERNATE	= "Hibernate";
+	public static final String	CA_SHUTDOWN		= "Shutdown";
 
 	public static class BackupRestore {
 		public static final String BCFG_BACKUP_AUTO_ENABLE = "br.backup.auto.enable";
@@ -28,9 +36,11 @@ public final class ConfigKeys {
 		public static final String ICFG_BACKUP_AUTO_EVERYDAYS = "br.backup.auto.everydays";
 		public static final String ICFG_BACKUP_AUTO_EVERYHOURS = "br.backup.auto.everyhours";
 		public static final String ICFG_BACKUP_AUTO_RETAIN = "br.backup.auto.retain";
+		public static final String ICFG_BACKUP_AUTO_INIT_DELAY_MINS = "br.backup.auto.init.delay.mins";
 		public static final String BCFG_BACKUP_NOTIFY = "br.backup.notify";
 		public static final String BCFG_RESTORE_AUTOPAUSE = "br.restore.autopause";
 		public static final String BCFG_BACKUP_PLUGINS = "br.restore.doplugins";
+		public static final String BCFG_BACKUP_PAUSE_DOWNLOADS = "br.backup.pause.downloads";
 	}
 
 	public static class Connection {
@@ -81,6 +91,8 @@ public final class ConfigKeys {
 		public static final String BCFG_IPV_6_IGNORE_NI_ADDRESSES = "IPV6 Ignore Network Addresses";
 		public static final String SCFG_NETWORK_ADDITIONAL_SERVICE_BINDS = "Additional Service Bind IPs";
 		public static final String BCFG_NETWORK_IGNORE_BIND_FOR_LAN = "Ignore Bind For LAN";
+		public static final String BCFG_NETWORK_IGNORE_BIND_IPV6_NON_GLOBAL = "Ignore Bind for IPv6 Non-Global";
+		public static final String BCFG_NETWORK_IGNORE_BIND_IPV6_TEMPORARY = "Ignore Bind for IPv6 Temporary";
 		
 		public static final String SCFG_DNS_ALT_SERVERS = "DNS Alt Servers";
 		public static final String BCFG_DNS_ALT_SERVERS_SOCKS_ENABLE = "DNS Alt Servers SOCKS Enable";
@@ -104,6 +116,7 @@ public final class ConfigKeys {
 		public static final String SCFG_PREFIX_PROXY_DATA_PORT = "Proxy.Data.Port";
 		public static final String SCFG_PREFIX_PROXY_DATA_USERNAME = "Proxy.Data.Username";
 		public static final String SCFG_PREFIX_PROXY_DATA_PASSWORD = "Proxy.Data.Password";
+		public static final String SCFG_PROXY_DATA_NO_PROXY_PEER_SET = "Proxy.Data.NoProxy.PeerSet";
 		public static final String BCFG_PROXY_SOCKS_DISABLE_PLUGIN_PROXIES = "Proxy.SOCKS.disable.plugin.proxies";
 		public static final String BCFG_PROXY_CHECK_ON_START = "Proxy.Check.On.Start";
 		public static final String BCFG_PROXY_SOCKS_SHOW_ICON = "Proxy.SOCKS.ShowIcon";
@@ -115,9 +128,11 @@ public final class ConfigKeys {
 		public static final String BCFG_DEFAULT_DIR_BEST_GUESS = "DefaultDir.BestGuess";
 		public static final String SCFG_DEFAULT_SAVE_PATH = "Default save path";
 		public static final String BCFG_ALWAYS_CREATE_TORRENT_SUB_FOLDER = "Always Create Torrent Sub-Folder";
-		public static final String BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP = "ui.addtorrent.openoptions.sep";
-		public static final String BCFG_DEFAULT_DIR_AUTO_SAVE_AUTO_RENAME = "DefaultDir.AutoSave.AutoRename";
+		public static final String BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP = ConfigurationDefaults.CFG_TORRENTADD_OPENOPTIONS_SEP;
+		public static final String BCFG_UI_ADDTORRENT_OPENOPTIONS_ALWAYS_SIDEBAR = "ui.addtorrent.openoptions.always.sidebar";
+		public static final String BCFG_UI_ADDTORRENT_OPENOPTIONS_ONTOP = "ui.addtorrent.openoptions.ontop";
 		public static final String ICFG_UI_ADDTORRENT_OPENOPTIONS_AUTO_CLOSE_SECS = "ui.addtorrent.openoptions.auto.close.secs";
+		public static final String BCFG_DEFAULT_DIR_AUTO_SAVE_AUTO_RENAME = "DefaultDir.AutoSave.AutoRename";
 		public static final String BCFG_DEFAULT_DIR_AUTO_UPDATE = "DefaultDir.AutoUpdate";
 		public static final String ICFG_SAVE_TO_LIST_MAX_ENTRIES = "saveTo_list.max_entries";
 		public static final String SCFG_SAVE_TO_LIST = "saveTo_list";
@@ -135,6 +150,7 @@ public final class ConfigKeys {
 		public static final String BCFG_CHECK_PIECES_ON_COMPLETION = "Check Pieces on Completion";
 		public static final String BCFG_CHECK_PIECES_ON_COMPLETION_BEFORE_MOVE = "Check Pieces on Completion Before Move";
 		public static final String BCFG_SEEDING_PIECE_CHECK_RECHECK_ENABLE = "Seeding Piece Check Recheck Enable";
+		public static final String BCFG_UPLOAD_ONLY_ON_WRITE_ERROR_ENABLE = "Switch To Upload Only On Write Error Enable";
 		public static final String BCFG_FILE_STRICT_LOCKING = "File.strict.locking";
 		public static final String ICFG_MAX_FILE_LINKS_SUPPORTED = "Max File Links Supported";
 		public static final String BCFG_INSUFFICIENT_SPACE_DOWNLOAD_RESTART = "Insufficient Space Download Restart Enable";
@@ -156,9 +172,13 @@ public final class ConfigKeys {
 		public static final String SCFG_RENAME_INCOMPLETE_FILES_EXTENSION = "Rename Incomplete Files Extension";
 		public static final String BCFG_ENABLE_SUBFOLDER_FOR_DND_FILES = "Enable Subfolder for DND Files";
 		public static final String SCFG_SUBFOLDER_FOR_DND_FILES = "Subfolder for DND Files";
+		public static final String BCFG_ENABLE_ALT_LOC_FOR_DND_FILES = "Enable Alternative Location for DND Files";
+		public static final String SCFG_ALT_LOC_FOR_DND_FILES = "Alternative Location for DND Files";
 		/** Despite name, this is the DND file prefix when SCFG_SUBFOLDER_FOR_DND_FILES is true */
 		public static final String BCFG_USE_INCOMPLETE_FILE_PREFIX = "Use Incomplete File Prefix";
 		public static final String BCFG_DOWNLOAD_HISTORY_ENABLED = "Download History Enabled";
+		public static final String BCFG_DOWNLOAD_HISTORY_DONT_ADD_DUP = "Download History Dont Add Duplicate";
+		public static final String BCFG_HIDE_PADDING_FILES = "Hide Padding Files";
 		public static final String BCFG_FILES_AUTO_TAG_ENABLE = "Files Auto Tag Enable";
 		public static final String ICFG_FILES_AUTO_TAG_COUNT = "Files Auto Tag Count";
 		public static final String SCFG_FILE_AUTO_TAG_NAME_DEFAULT = "File Auto Tag Name Default";
@@ -235,6 +255,7 @@ public final class ConfigKeys {
 		public static final String BCFG_FILE_DECODER_SHOW_ALL = "File.Decoder.ShowAll";
 		/** Won't be supported Android until minSDK 26 */
 		public static final String BCFG_ENABLE_SPARSE_FILES = "Enable Sparse Files";
+		public static final String BCFG_SPARSE_FILES_NO_PREALLOC = "Sparse Files No Prealloc";
 		public static final String SCFG_FILE_AUTO_SEQUENTIAL_EXTS = "file.auto.sequential.exts";
 		public static final String SCFG_PREFIX_FILE_AUTO_TAG_EXTS = "File Auto Tag Exts ";
 		public static final String SCFG_PREFIX_FILE_AUTO_TAG_NAME = "File Auto Tag Name ";
@@ -278,6 +299,7 @@ public final class ConfigKeys {
 	public static class Sharing {
 		public static final String SCFG_SHARING_PROTOCOL = "Sharing Protocol";
 		public static final String BCFG_SHARING_TORRENT_PRIVATE = "Sharing Torrent Private";
+		public static final String SCFG_SHARING_TORRENT_VERSION = "Sharing Torrent Version";
 		public static final String BCFG_SHARING_PERMIT_DHT = "Sharing Permit DHT";
 		public static final String BCFG_SHARING_ADD_HASHES = "Sharing Add Hashes";
 		public static final String BCFG_SHARING_DISABLE_RCM = "Sharing Disable RCM";
@@ -300,6 +322,9 @@ public final class ConfigKeys {
 		public static final String BCFG_PAUSE_DOWNLOADS_ON_EXIT = "Pause Downloads On Exit";
 		public static final String BCFG_RESUME_DOWNLOADS_ON_START = "Resume Downloads On Start";
 		public static final String BCFG_STOP_TRIGGERS_AUTO_RESET = "Stop Triggers Auto Reset";
+		public static final String ICFG_STOP_DATE_TIME = "Stop Explicit Date Time";
+		public static final String SCFG_STOP_DATE_TIME_DO = "Stop Explicit Do";
+		public static final String SCFG_STOP_DATE_TIME_SCRIPT = "Stop Explicit Script";
 		public static final String BCFG_PROMPT_TO_ABORT_SHUTDOWN = "Prompt To Abort Shutdown";
 		public static final String ICFG_STOP_FORCE_TERMINATE_AFTER = "Force Terminate After Mins";
 		public static final String ICFG_AUTO_RESTART_WHEN_IDLE = "Auto Restart When Idle";
@@ -384,7 +409,7 @@ public final class ConfigKeys {
 		public static final String ICFG_TRACKER_NAT_CHECK_TIMEOUT = "Tracker NAT Check Timeout";
 		public static final String BCFG_TRACKER_SEND_PEER_I_DS = "Tracker Send Peer IDs";
 		public static final String BCFG_TRACKER_PORT_UDP_ENABLE = "Tracker Port UDP Enable";
-		public static final String ICFG_TRACKER_PORT_UDP_VERSION = "Tracker Port UDP Version";
+		//public static final String ICFG_TRACKER_PORT_UDP_VERSION = "Tracker Port UDP Version";
 		public static final String BCFG_TRACKER_COMPACT_ENABLE = "Tracker Compact Enable";
 		public static final String BCFG_TRACKER_LOG_ENABLE = "Tracker Log Enable";
 		public static final String BCFG_TRACKER_KEY_ENABLE_SERVER = "Tracker Key Enable Server";
@@ -399,10 +424,16 @@ public final class ConfigKeys {
 
 	public static class Transfer {
 
-		public static final String ICFG_MAX_DOWNLOAD_SPEED_KBS = "Max Download Speed KBs";
-		public static final String ICFG_MAX_UPLOAD_SPEED_KBS = "Max Upload Speed KBs";
-		public static final String BCFG_ENABLE_SEEDINGONLY_UPLOAD_RATE = "enable.seedingonly.upload.rate";
-		public static final String ICFG_MAX_UPLOAD_SPEED_SEEDING_KBS = "Max Upload Speed Seeding KBs";
+		public static final String LCFG_MAX_DOWNLOAD_SPEED_KBS = "Max Download Speed KBs";
+		@Deprecated
+		public static final String ICFG_MAX_DOWNLOAD_SPEED_KBS = LCFG_MAX_DOWNLOAD_SPEED_KBS;
+		public static final String LCFG_MAX_UPLOAD_SPEED_KBS = "Max Upload Speed KBs";
+		@Deprecated
+		public static final String ICFG_MAX_UPLOAD_SPEED_KBS = LCFG_MAX_UPLOAD_SPEED_KBS;		
+		public static final String BCFG_ENABLE_SEEDINGONLY_UPLOAD_RATE = "enable.seedingonly.upload.rate";		
+		public static final String LCFG_MAX_UPLOAD_SPEED_SEEDING_KBS = "Max Upload Speed Seeding KBs";
+		@Deprecated
+		public static final String ICFG_MAX_UPLOAD_SPEED_SEEDING_KBS = LCFG_MAX_UPLOAD_SPEED_SEEDING_KBS;		
 		public static final String ICFG_MAX_UPLOADS_WHEN_BUSY_INC_MIN_SECS = "max.uploads.when.busy.inc.min.secs";
 		public static final String BCFG_BIAS_UPLOAD_ENABLE = "Bias Upload Enable";
 		public static final String ICFG_BIAS_UPLOAD_SLACK_KBS = "Bias Upload Slack KBs";
@@ -432,10 +463,15 @@ public final class ConfigKeys {
 		public static final String BCFG_PRIORITIZE_FIRST_PIECE_FORCE = "Prioritize First Piece Force";
 		public static final String BCFG_PRIORITIZE_MOST_COMPLETED_FILES = "Prioritize Most Completed Files";
 		public static final String ICFG_SET_FILE_PRIORITY_REM_PIECE = "Set File Priority Remaining Pieces";
+		public static final String ICFG_SET_FILE_PRIORITY_REM_PERCENT = "Set File Priority Remaining Percent";
 		public static final String SCFG_IGNORE_PEER_PORTS = "Ignore.peer.ports";
 		public static final String BCFG_LAN_SPEED_ENABLED = "LAN Speed Enabled";
-		public static final String ICFG_MAX_LAN_UPLOAD_SPEED_K_BS = "Max LAN Upload Speed KBs";
-		public static final String ICFG_MAX_LAN_DOWNLOAD_SPEED_K_BS = "Max LAN Download Speed KBs";
+		public static final String LCFG_MAX_LAN_UPLOAD_SPEED_K_BS = "Max LAN Upload Speed KBs";
+		@Deprecated
+		public static final String ICFG_MAX_LAN_UPLOAD_SPEED_K_BS = LCFG_MAX_LAN_UPLOAD_SPEED_K_BS;
+		public static final String LCFG_MAX_LAN_DOWNLOAD_SPEED_K_BS = "Max LAN Download Speed KBs";
+		@Deprecated
+		public static final String ICFG_MAX_LAN_DOWNLOAD_SPEED_K_BS = LCFG_MAX_LAN_DOWNLOAD_SPEED_K_BS;
 	}
 
 	public static class AutoSpeed {

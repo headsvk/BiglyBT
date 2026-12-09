@@ -655,15 +655,20 @@ public class ConfigView implements UISWTViewCoreEventListener, ConfigSectionRepo
 				try {
 					ArrayList<TreeItem> foundItems = new ArrayList<>();
 					TreeItem[] items = tree.getItems();
-					try {
-						tree.setRedraw(false);
-						for (TreeItem item : items) {
-							item.setExpanded(false);
+					try{
+						cConfig.setLayoutDeferred( true );
+						try {
+							tree.setRedraw(false);
+							for (TreeItem item : items) {
+								item.setExpanded(false);
+							}
+	
+							filterTree(items, filterText, foundItems);
+						} finally {
+							tree.setRedraw(true);
 						}
-
-						filterTree(items, filterText, foundItems);
-					} finally {
-						tree.setRedraw(true);
+					}finally{
+						cConfig.setLayoutDeferred(false);
 					}
 				} finally {
 					if (shell != null) {
@@ -1516,7 +1521,7 @@ public class ConfigView implements UISWTViewCoreEventListener, ConfigSectionRepo
       	dataSourceChanged(event.getData());
         break;
 
-      case UISWTViewEvent.TYPE_FOCUSGAINED:
+      case UISWTViewEvent.TYPE_SHOWN:
       	break;
 
       case UISWTViewEvent.TYPE_REFRESH:
@@ -1733,6 +1738,10 @@ public class ConfigView implements UISWTViewCoreEventListener, ConfigSectionRepo
 			} else if (param instanceof IntParameterImpl) {
 
 				swt_param = new IntSwtParameter(curComposite, (IntParameterImpl) param);
+				
+			} else if (param instanceof LongParameterImpl) {
+
+				swt_param = new LongSwtParameter(curComposite, (LongParameterImpl) param);
 
 			} else if (param instanceof FloatParameterImpl) {
 
@@ -1796,6 +1805,11 @@ public class ConfigView implements UISWTViewCoreEventListener, ConfigSectionRepo
 
 				swt_param = new DirectorySwtParameter(curComposite,
 						(DirectoryParameterImpl) param);
+
+			} else if (param instanceof DateTimeParameterImpl) {
+
+				swt_param = new DateTimeSwtParameter(curComposite,
+						(DateTimeParameterImpl) param);
 
 			} else if (param instanceof ActionParameterImpl) {
 

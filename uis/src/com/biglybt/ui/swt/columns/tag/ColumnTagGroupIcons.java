@@ -1,9 +1,5 @@
-/*
- * File    : CategoryItem.java
- * Created : 01 feb. 2004
- * By      : TuxPaper
- *
- * Copyright (C) Azureus Software, Inc, All Rights Reserved.
+/* 
+ * Copyright (C) Bigly Software, Inc, All Rights Reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -12,12 +8,12 @@
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details ( see the LICENSE file ).
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307  USA
  */
 
 package com.biglybt.ui.swt.columns.tag;
@@ -41,6 +37,7 @@ import com.biglybt.pif.ui.tables.TableColumnInfo;
 import com.biglybt.pifimpl.local.PluginCoreUtils;
 import com.biglybt.ui.swt.views.table.TableCellSWT;
 import com.biglybt.ui.swt.views.table.TableCellSWTPaintListener;
+import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.tag.Tag;
 import com.biglybt.core.tag.TagGroup;
 import com.biglybt.core.tag.TagManager;
@@ -56,6 +53,9 @@ import com.biglybt.ui.swt.imageloader.ImageLoader;
 public class ColumnTagGroupIcons
        implements TableCellRefreshListener, TableCellSWTPaintListener, TableColumnExtraInfoListener
 {
+	private static Object KEY_TAG_MUT		= new Object();
+	private static Object KEY_IMAGE_FILES	= new Object();
+	
 	private static TagManager tag_manager = TagManagerFactory.getTagManager();
 
 	public static final Class DATASOURCE_TYPE = Download.class;
@@ -87,7 +87,20 @@ public class ColumnTagGroupIcons
 		String sTags = null;
 		Download dm = (Download)cell.getDataSource();
 		if (dm != null) {
-			List<Tag> tags = tag_manager.getTagsForTaggable( interesting_tts, PluginCoreUtils.unwrap( dm ) );
+			DownloadManager core_dm = PluginCoreUtils.unwrap( dm );
+			
+			long mut = core_dm.getTagMutationCount();
+			
+			Long data = (Long)cell.getData( KEY_TAG_MUT );
+			
+			if ( data != null && data == mut ){
+				
+				return;
+			}
+			
+			cell.setData( KEY_TAG_MUT, mut );
+			
+			List<Tag> tags = tag_manager.getTagsForTaggable( interesting_tts, core_dm );
 
 			if ( tags.size() > 0 ){
 
@@ -124,29 +137,51 @@ public class ColumnTagGroupIcons
 
 		Download dm = (Download)cell.getDataSource();
 
-		List<String> files = new ArrayList<>();
-
+		String[] files;
+		
 		if (dm != null) {
 
-			List<Tag> tags = tag_manager.getTagsForTaggable( interesting_tts, PluginCoreUtils.unwrap( dm ));
-
-			tags = TagUtils.sortTagIcons( tags );
+			DownloadManager core_dm = PluginCoreUtils.unwrap( dm );
 			
-			for ( Tag tag: tags ){
-
-				if ( tag.getGroupContainer() == tag_group ){
-					
-					String file = tag.getImageFile();
-					
-					if ( file != null ){
+			long mut = core_dm.getTagMutationCount();
+			
+			Object[] data = (Object[])cell.getData( KEY_IMAGE_FILES );
+				
+			if ( data == null || (Long)data[0] != mut ){
+				
+				List<Tag> tags = tag_manager.getTagsForTaggable( interesting_tts, core_dm );
+	
+				tags = TagUtils.sortTagIcons( tags );
+				
+				List<String> f = new  ArrayList<>( tags.size());
+				
+				for ( Tag tag: tags ){
+	
+					if ( tag.getGroupContainer() == tag_group ){
 						
-						files.add( file );
+						String file = tag.getImageFile();
+						
+						if ( file != null ){
+							
+							f.add( file );
+						}
 					}
 				}
+				
+				files = f.toArray( new String[f.size()] );
+						
+				cell.setData( KEY_IMAGE_FILES, new Object[]{ mut, files });
+				
+			}else{
+				
+				files = (String[])data[1];
 			}
+		}else{
+			
+			files = new String[0];
 		}
 
-		int	num_files = files.size();
+		int	num_files = files.length;
 
 		if ( num_files > 0 ){
 						
@@ -186,6 +221,8 @@ public class ColumnTagGroupIcons
 				}
 			}
 			
+			int prefWidth = 0;
+			
 			if ( images.size() > 0 ){
 				
 				int	width_per_image = bounds.width / images.size();
@@ -196,12 +233,24 @@ public class ColumnTagGroupIcons
 					
 					int iw = image.getBounds().width;
 					
+					prefWidth += iw;
+					
 					gc.drawImage( image,  bounds.x + (width_per_image-iw)/2, bounds.y );
 	
 					bounds.x += width_per_image;
 	
 					ImageLoader.getInstance().releaseImage( keys.get(i));
 				}
+			}
+			
+			TableColumn tableColumn = cell.getTableColumn();
+			
+			if (tableColumn != null && tableColumn.getPreferredWidth() < prefWidth) {
+				
+				prefWidth = Math.max( 16, prefWidth );
+				prefWidth = Math.min( 256, prefWidth );
+				
+				tableColumn.setPreferredWidth(prefWidth);
 			}
 		}
 	}

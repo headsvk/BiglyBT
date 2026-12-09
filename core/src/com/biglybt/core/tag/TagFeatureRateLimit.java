@@ -168,6 +168,13 @@ TagFeatureRateLimit
 	setFirstPrioritySeeding(
 		boolean	has_priority );
 	
+	public boolean
+	getNotFirstPrioritySeeding();
+
+	public void
+	setNotFirstPrioritySeeding(
+		boolean	has_not_priority );
+	
 	public int
 	getMaxActiveDownloads();
 	
@@ -188,4 +195,11 @@ TagFeatureRateLimit
 	public void
 	setStrictActivityLimits(
 		boolean		b );
+	
+	public int
+	getMinActiveDownloadingSpeed();
+	
+	public void
+	setMinActiveDownloadingSpeed(
+		int		bps );
 }

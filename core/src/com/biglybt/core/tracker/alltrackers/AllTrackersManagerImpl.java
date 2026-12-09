@@ -31,6 +31,7 @@ import com.biglybt.core.CoreFactory;
 import com.biglybt.core.CoreLifecycleAdapter;
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.download.DownloadManager;
+import com.biglybt.core.download.DownloadManagerState;
 import com.biglybt.core.internat.MessageText;
 import com.biglybt.core.logging.LogAlert;
 import com.biglybt.core.logging.Logger;
@@ -53,6 +54,7 @@ import com.biglybt.core.util.AERunnable;
 import com.biglybt.core.util.AsyncDispatcher;
 import com.biglybt.core.util.Average;
 import com.biglybt.core.util.BDecoder;
+import com.biglybt.core.util.ByteFormatter;
 import com.biglybt.core.util.CopyOnWriteList;
 import com.biglybt.core.util.DNSUtils;
 import com.biglybt.core.util.Debug;
@@ -74,7 +76,7 @@ public class
 AllTrackersManagerImpl
 	implements AllTrackers, TOTorrentListener
 {
-	final static int	MAX_TRACKERS	= 1024;
+	final static int	MAX_TRACKERS	= 5000;
 	
 	final static int 	TICK_PERIOD	= 2500;
 	
@@ -328,7 +330,34 @@ AllTrackersManagerImpl
 							
 					AllTrackersTrackerImpl 		tracker = (AllTrackersTrackerImpl)e0;
 					
-					if ( host_map.containsKey( tracker.getTrackerName())){
+					if ( tracker == null ){
+						
+						Object	obj 	= entry[1];
+
+						if ( obj instanceof TRTrackerScraperResponse ){
+						
+								// DHT scrapes come through this route
+							
+							TRTrackerScraperResponse s_resp = (TRTrackerScraperResponse)obj;							
+	
+							boolean online = s_resp.getStatus() == TRTrackerScraperResponse.ST_ONLINE;
+							
+							if ( online ){
+								
+								DownloadManager dm = core.getGlobalManager().getDownloadManager( s_resp.getHash());
+								
+								if ( dm != null ){
+								
+									int dm_state = dm.getState();
+									
+									if ( dm_state != DownloadManager.STATE_SEEDING && dm_state != DownloadManager.STATE_DOWNLOADING ){
+									
+										dm.getDownloadState().setLongAttribute( DownloadManagerState.AT_LAST_SCRAPE_TIME, SystemTime.getCurrentTime());
+									}
+								}
+							}
+						}
+					}else if ( host_map.containsKey( tracker.getTrackerName())){
 		
 						Object	obj 	= entry[1];
 												
@@ -377,16 +406,33 @@ AllTrackersManagerImpl
 							}
 						}else if ( obj instanceof TRTrackerScraperResponse ){
 							
+							TRTrackerScraperResponse s_resp = (TRTrackerScraperResponse)obj;							
+
+							boolean online = s_resp.getStatus() == TRTrackerScraperResponse.ST_ONLINE;
+							
+							if ( online ){
+								
+								DownloadManager dm = core.getGlobalManager().getDownloadManager( s_resp.getHash());
+								
+								if ( dm != null ){
+								
+									int dm_state = dm.getState();
+									
+									if ( dm_state != DownloadManager.STATE_SEEDING && dm_state != DownloadManager.STATE_DOWNLOADING ){
+									
+										dm.getDownloadState().setLongAttribute( DownloadManagerState.AT_LAST_SCRAPE_TIME, SystemTime.getCurrentTime());
+									}
+								}
+							}
+							
 								// announce status trumps scrape 
 							
 							if ( tracker.hasStatus()){
 								
 								continue;
 							}
-							
-							TRTrackerScraperResponse s_resp = (TRTrackerScraperResponse)obj;							
-																						
-							if ( tracker.setOK( s_resp.getStatus() == TRTrackerScraperResponse.ST_ONLINE )){
+																													
+							if ( online ){
 								
 								updated = true;
 							}
@@ -620,6 +666,8 @@ AllTrackersManagerImpl
 		}
 	}
 	
+	private final static List<String> active = Collections.emptyList();
+	
 	private final Average announce_rate = Average.getInstance( 1000, 20 );  //update every 3s, average over 60s
 	private final Average scrape_rate 	= Average.getInstance( 1000, 20 );  //update every 3s, average over 60s
 
@@ -633,6 +681,20 @@ AllTrackersManagerImpl
 		@Override
 		public long getPublicLagMillis(){
 			return 0;
+		}
+		
+		@Override
+		public List<String> 
+		getPublicActive()
+		{
+			return( active );
+		}
+		
+		@Override
+		public List<String> 
+		getPrivateActive()
+		{	
+			return( active );
 		}
 		
 		@Override
@@ -1170,18 +1232,21 @@ AllTrackersManagerImpl
 		URL 							url, 
 		TRTrackerScraperResponse	 	response )
 	{
-		AllTrackersTrackerImpl tracker = register( null, url );
+		int scrape_state = response.getStatus();
 		
-		if ( tracker != null ){
+		if ( 	scrape_state == TRTrackerScraperResponse.ST_INITIALIZING ||
+				scrape_state == TRTrackerScraperResponse.ST_SCRAPING ){
 			
-			int scrape_state = response.getStatus();
+				// ignore
+		}else{
 			
-			if ( 	scrape_state == TRTrackerScraperResponse.ST_INITIALIZING ||
-					scrape_state == TRTrackerScraperResponse.ST_SCRAPING ){
-				
-					// ignore
+			if ( response.getPeers() < 0 || response.getSeeds() < 0 ){
+			
+					// invalid, not the result of an actual successful scrape
 			}else{
-				
+			
+				AllTrackersTrackerImpl tracker = register( null, url );
+								
 				update_queue.add( new Object[]{ tracker, response } );
 			}
 		}
@@ -1720,43 +1785,58 @@ AllTrackersManagerImpl
 				
 				if ( hw != null ){
 					
-					DownloadManager dm = core.getGlobalManager().getDownloadManager( hw );
-				
-					if ( dm != null ){
-					
-						if ( resp.getStatus() != TRTrackerAnnouncerResponse.ST_ONLINE ){
+					if ( resp.getStatus() != TRTrackerAnnouncerResponse.ST_ONLINE ){
 						
-							TRTrackerAnnouncerRequest req = resp.getRequest();
+						DownloadManager dm = core.getGlobalManager().getDownloadManager( hw );
+						
+						String dm_name;
+						
+						if ( dm != null ){
 							
-							String req_details;
+							dm_name = dm.getDisplayName();
 							
-							if ( req != null ){
-								
-								long session = req.getSessionID();
-								
-								String sid = Long.toHexString( session );
-								
-								if ( sid.length() > 4 ){
-									sid = sid.substring( 0, 4 );
-								}else{
-									while( sid.length() < 4 ){
-										sid = "0" + sid;
-									}
-								}
-								
-								if ( req.isStopRequest()){
-									sid += "$";
-								}
-								
-								req_details = ", session=" + sid + " - pending_sent=" + req.getReportedUpload() + ", pending_received=" + req.getReportedDownload();
-								
+							dm_name_cache.put( hw, dm_name );
+							
+						}else{
+							
+							dm_name = dm_name_cache.get( hw );
+						}
+						
+						if ( dm_name == null ){
+							
+							dm_name = "[" + ByteFormatter.encodeString( hw.getBytes()) + "]";		
+						}
+						
+						TRTrackerAnnouncerRequest req = resp.getRequest();
+						
+						String req_details;
+						
+						if ( req != null ){
+							
+							long session = req.getSessionID();
+							
+							String sid = Long.toHexString( session );
+							
+							if ( sid.length() > 4 ){
+								sid = sid.substring( 0, 4 );
 							}else{
-								
-								req_details = "";
+								while( sid.length() < 4 ){
+									sid = "0" + sid;
+								}
 							}
 							
-							logger.log( dm.getDisplayName() + ", " + name + req_details + " - " + resp.getStatusString());
+							if ( req.isStopRequest()){
+								sid += "$";
+							}
+							
+							req_details = ", session=" + sid + " - pending_sent=" + req.getReportedUpload() + ", pending_received=" + req.getReportedDownload();
+							
+						}else{
+							
+							req_details = "";
 						}
+						
+						logger.log( dm_name + ", " + name + req_details + " - " + resp.getStatusString());
 					}
 				}
 			}
@@ -1781,36 +1861,40 @@ AllTrackersManagerImpl
 						
 						dm_name = dm.getDisplayName();
 						
+						dm_name_cache.put( hw, dm_name );
+						
 					}else{
 						
 						dm_name = dm_name_cache.get( hw );
 					}
 					
-					if ( dm_name != null ){
-					
-						long session = req.getSessionID();
+					if ( dm_name == null ){
 						
-						String sid = Long.toHexString( session );
-						
-						if ( sid.length() > 4 ){
-							sid = sid.substring( 0, 4 );
-						}else{
-							while( sid.length() < 4 ){
-								sid = "0" + sid;
-							}
-						}
-						
-						if ( req.isStopRequest()){
-							sid += "$";
-						}
-						
-						if ( incomplete ){
-							
-							sid += "[Success unknown]";
-						}
-						
-						logger.log( dm_name + ", " + name + ", session=" + sid + " - sent=" + req.getReportedUpload() + ", received=" + req.getReportedDownload());
+						dm_name = "[" + ByteFormatter.encodeString( hw.getBytes()) + "]";		
 					}
+										
+					long session = req.getSessionID();
+					
+					String sid = Long.toHexString( session );
+					
+					if ( sid.length() > 4 ){
+						sid = sid.substring( 0, 4 );
+					}else{
+						while( sid.length() < 4 ){
+							sid = "0" + sid;
+						}
+					}
+					
+					if ( req.isStopRequest()){
+						sid += "$";
+					}
+					
+					if ( incomplete ){
+						
+						sid += "[Success unknown]";
+					}
+					
+					logger.log( dm_name + ", " + name + ", session=" + sid + " - sent=" + req.getReportedUpload() + ", received=" + req.getReportedDownload());
 				}
 			}
 		}

@@ -26,6 +26,7 @@ import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.config.ConfigKeys;
@@ -37,6 +38,7 @@ import com.biglybt.core.ipfilter.*;
 import com.biglybt.core.logging.*;
 import com.biglybt.core.networkmanager.LimitedRateGroup;
 import com.biglybt.core.networkmanager.NetworkConnectionBase;
+import com.biglybt.core.networkmanager.NetworkManager;
 import com.biglybt.core.networkmanager.Transport;
 import com.biglybt.core.networkmanager.admin.NetworkAdmin;
 import com.biglybt.core.networkmanager.admin.NetworkAdminASN;
@@ -51,6 +53,7 @@ import com.biglybt.core.peer.impl.transport.PEPeerTransportProtocol;
 import com.biglybt.core.peer.util.PeerIdentityDataID;
 import com.biglybt.core.peer.util.PeerIdentityManager;
 import com.biglybt.core.peer.util.PeerUtils;
+import com.biglybt.core.peermanager.PeerManager;
 import com.biglybt.core.peermanager.PeerManagerRegistration;
 import com.biglybt.core.peermanager.control.PeerControlInstance;
 import com.biglybt.core.peermanager.control.PeerControlScheduler;
@@ -229,6 +232,20 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 	private static final NetworkAdmin network_admin = NetworkAdmin.getSingleton();
 
+	private static volatile boolean	ignore_v4;
+	private static volatile boolean	ignore_v6;
+	
+	static{
+		COConfigurationManager.addAndFireParameterListeners(
+			new String[]{
+				ConfigKeys.Connection.BCFG_IPV_4_IGNORE_NI_ADDRESSES,
+				ConfigKeys.Connection.BCFG_IPV_6_IGNORE_NI_ADDRESSES },
+			(n)->{
+				ignore_v4 = COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_IPV_4_IGNORE_NI_ADDRESSES );
+				ignore_v6 = COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_IPV_6_IGNORE_NI_ADDRESSES );
+			});
+	}
+	
 	private static final IpFilter ip_filter = IpFilterManagerFactory.getSingleton().getIPFilter();
 
 	private static final AtomicInteger UUID_GEN = new AtomicInteger();
@@ -443,7 +460,7 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		}
 
 		@Override
-		public int getRateLimitBytesPerSecond(){
+		public long getRateLimitBytesPerSecond(){
 			int rate = adapter.getEffectiveUploadRateLimitBytesPerSecond();
 
 			boolean disabled = rate < 0;
@@ -483,7 +500,7 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		}
 
 		@Override
-		public void updateBytesUsed(int used){
+		public void updateBytesUsed(long used){
 		}
 	};
 
@@ -494,7 +511,7 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		}
 
 		@Override
-		public int getRateLimitBytesPerSecond(){
+		public long getRateLimitBytesPerSecond(){
 			int rate = adapter.getDownloadRateLimitBytesPerSecond();
 
 			boolean disabled = rate < 0;
@@ -534,7 +551,7 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		}
 
 		@Override
-		public void updateBytesUsed(int used){
+		public void updateBytesUsed(long used){
 		}
 	};
 
@@ -1290,6 +1307,11 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 		String fail_reason = null;
 
+		if ( PEPeerControl.TEST_PERMIT_PEER_CONNECTIONS ){
+			
+			force = true;
+		}
+		
 		if(force || !isAlreadyConnected(peer_item)){
 
 			boolean tcp_ok = TCPNetworkManager.TCP_OUTGOING_ENABLED && tcp_port > 0;
@@ -1461,7 +1483,12 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 				key = new PeerUnresolvedCacheKey( address, tcp_port );
 				
 			}else{
-				
+
+				if ( ( bytes.length == 4 && ignore_v4 ) || ( bytes.length == 16 && ignore_v6 )){
+					
+					return( "ip family is ignored" );
+				}
+
 				key = new PeerResolvedCacheKey( bytes, tcp_port );
 			}
 		}else{
@@ -1475,9 +1502,12 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 			if ( rc != null ){
 				
-				// System.out.println( "Ignoring " + key + " due to " + rc );
+				if ( !PEPeerControl.TEST_PERMIT_PEER_CONNECTIONS ){
 				
-				return( "Ignoring outbound connection due to previous close_reason: " + rc );
+						// System.out.println( "Ignoring " + key + " due to " + rc );
+				
+					return( "Ignoring outbound connection due to previous close_reason: " + rc );
+				}
 				
 			}else{
 				
@@ -1538,7 +1568,10 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 		if(!same_allowed && PeerIdentityManager.containsIPAddress(_hash, address)){
 
-			return("Already connected to IP");
+			if ( !PEPeerControl.TEST_PERMIT_PEER_CONNECTIONS ){
+			
+				return("Already connected to IP");
+			}
 		}
 
 		if(PeerUtils.ignorePeerPort(tcp_port)){
@@ -1572,6 +1605,11 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 			return;
 		}
 
+		if ( is_metadata_download ){
+			
+			return;
+		}
+		
 		long remaining = 0;
 
 		// for every piece
@@ -2609,38 +2647,73 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 	// Method that checks if we are connected to another seed, and if so, disconnect
 	// from him.
-	private void checkSeeds(){
-		// proceed on mainloop 1 second intervals if we're a seed and we want to force
-		// disconnects
-		if((mainloop_loop_count % MAINLOOP_ONE_SECOND_INTERVAL) != 0){
+	private void 
+	checkSeeds()
+	{
+			// proceed on mainloop 1 second intervals if we're a seed and we want to force
+			// disconnects
+		
+		if ((mainloop_loop_count % MAINLOOP_ONE_SECOND_INTERVAL) != 0){
+			
 			return;
 		}
 
-		if(!disconnectSeedsWhenSeeding()){
+		if (!disconnectSeedsWhenSeeding()){
+			
 			return;
 		}
 
-		List<PEPeerTransport> to_close = null;
-
-		final List<PEPeerTransport> peer_transports = peer_transports_cow;
-		for(int i = 0; i < peer_transports.size(); i++){
-			final PEPeerTransport pc = peer_transports.get(i);
-
-			if(pc != null && pc.getPeerState() == PEPeer.TRANSFERING
-					&& ((isSeeding() && pc.isSeed()) || pc.isRelativeSeed())){
-				if(to_close == null)
-					to_close = new ArrayList();
-				to_close.add(pc);
+		List<PEPeerTransport> to_close1 = new ArrayList<>();
+		List<PEPeerTransport> to_close2 = new ArrayList<>();
+		
+		boolean upload_only = isUploadOnly();
+		boolean	seeding		= isSeeding();
+		
+		for ( PEPeerTransport pt: peer_transports_cow ){
+			
+			if ( pt != null && pt.getPeerState() == PEPeer.TRANSFERING ){
+				
+				if ( pt.isRelativeSeed()){
+					
+					to_close1.add( pt );
+					
+				}else if ( pt.isSeed()){
+					
+					if ( seeding ){
+						
+						to_close1.add( pt );
+						
+					}else if ( upload_only ){
+						
+						to_close2.add( pt );
+					}
+				}
 			}
 		}
 
-		if(to_close != null){
-			for(int i = 0; i < to_close.size(); i++){
-				closeAndRemovePeer(to_close.get(i), "disconnect other seed when seeding", Transport.CR_UPLOAD_TO_UPLOAD, false);
+		if ( !to_close1.isEmpty()){
+			
+			for( PEPeerTransport pt: to_close1 ){
+				
+				closeAndRemovePeer( pt, "disconnect other seed when seeding", Transport.CR_UPLOAD_TO_UPLOAD, false );
+			}
+		}
+		
+		if ( !to_close2.isEmpty()){
+			
+			for( PEPeerTransport pt: to_close2 ){
+				
+				closeAndRemovePeer( pt, "disconnect other seed as upload only", Transport.CR_UPLOAD_TO_UPLOAD, false );
 			}
 		}
 	}
 
+	private boolean
+	isUploadOnly()
+	{
+		return( getDownloadRateLimitBytesPerSecond() == -1 );
+	}
+	
 	private void updateStats(){
 
 		if((mainloop_loop_count % MAINLOOP_ONE_SECOND_INTERVAL) != 0){
@@ -2719,17 +2792,26 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 				if(pc.isIncoming() && !pc.isLANLocal()){
 
-					if(pc.isTCP()){
+					String protocol = pc.getProtocol();
 
-						if(pc.getNetwork() == AENetworkClassifier.AT_PUBLIC){
+					if (pc.isTCP()){
 
-							new_tcp_incoming++;
+						if (pc.getNetwork() == AENetworkClassifier.AT_PUBLIC){
+
+								// anomaly here - uTP is classified as TCP rather than UDP (expected elsewhere unfortunately)
+							
+							if ( protocol.equals( "TCP" )){
+								
+								new_tcp_incoming++;
+								
+							}else{
+								
+								new_utp_incoming++;
+							}
 						}
 					}else{
 
-						String protocol = pc.getProtocol();
-
-						if(protocol.equals("UDP")){
+						if (protocol.equals("UDP")){
 
 							new_udp_incoming++;
 
@@ -2881,7 +2963,7 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 	}
 
 	@Override
-	public void dataBytesReceived(PEPeer peer, int length){
+	public void dataBytesReceived(PEPeer peer, long length){
 		if(length > 0){
 			_stats.dataBytesReceived(peer, length);
 
@@ -2890,21 +2972,21 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 	}
 
 	@Override
-	public void protocolBytesReceived(PEPeer peer, int length){
+	public void protocolBytesReceived(PEPeer peer, long length){
 		if(length > 0){
 			_stats.protocolBytesReceived(peer, length);
 		}
 	}
 
 	@Override
-	public void dataBytesSent(PEPeer peer, int length){
+	public void dataBytesSent(PEPeer peer, long length){
 		if(length > 0){
 			_stats.dataBytesSent(peer, length);
 		}
 	}
 
 	@Override
-	public void protocolBytesSent(PEPeer peer, int length){
+	public void protocolBytesSent(PEPeer peer, long length){
 		if(length > 0){
 			_stats.protocolBytesSent(peer, length);
 		}
@@ -5026,6 +5108,8 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 			int udp_connections = 0;
 
+			long now_mono = SystemTime.getMonotonousTime();
+			
 			for( PEPeerTransport transport: peer_transports ){
 
 				// update waiting count
@@ -5034,6 +5118,16 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 					num_waiting_establishments++;
 				}else{
 
+						// at the start of a connection's life do the performance checks
+						// more frequently to improve startup
+					
+					long connect_time = transport.getConnectionEstablishedMonoTime();
+					
+					if ( connect_time >= 0 && now_mono - connect_time < 30*1000 ){
+						
+						transport.doPerformanceTuningCheck();
+					}
+					
 					if(can_ipv6 && transport.getNetwork() == AENetworkClassifier.AT_PUBLIC){
 						boolean is_ipv6 = transport.getIp().contains(":");
 						if(is_ipv6){
@@ -5199,10 +5293,11 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 								}
 							}
 
-							boolean tcp_ok = TCPNetworkManager.TCP_OUTGOING_ENABLED && tcp_port > 0
-									&& tcp_remaining > 0;
-							boolean udp_ok = UDPNetworkManager.UDP_OUTGOING_ENABLED && udp_port > 0
-									&& udp_remaining > 0;
+							boolean tcp_ok = TCPNetworkManager.TCP_OUTGOING_ENABLED && PeerManager.enable_public_tcp_peers &&
+												tcp_port > 0	&& tcp_remaining > 0;
+							
+							boolean udp_ok = UDPNetworkManager.UDP_OUTGOING_ENABLED && PeerManager.enable_public_udp_peers && 
+												udp_port > 0	&& udp_remaining > 0;
 
 							if(tcp_ok && !(prefer_udp_overall && udp_ok)){
 
@@ -7028,6 +7123,8 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		private volatile int[] incoming_requested_pieces = {};
 		private volatile int[] outgoing_requested_pieces = {};
 
+		private AtomicLong tagMutationCounter = new AtomicLong();
+
 		private void update(){
 			if(last_active == 0){
 
@@ -7148,13 +7245,9 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 
 					str = ia == null ? "127.0.0.1" : ia.getHostAddress();
 
-				}else if( net == AENetworkClassifier.AT_I2P ){
-
-					str = "i2p";
-					
 				}else{
 					
-					str = "tor";
+					str = net;
 				}
 				
 				if ( result.isEmpty()){
@@ -7533,6 +7626,20 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		}
 
 		@Override
+		public long 
+		getTagMutationCount()
+		{
+			return( tagMutationCounter.get());
+		}
+		
+		@Override
+		public void 
+		updateTagMutationCount()
+		{
+			tagMutationCounter.incrementAndGet();
+		}
+		
+		@Override
 		public Object getTaggableTransientProperty(String key){
 			return null;
 		}
@@ -7563,17 +7670,17 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 		public void setPeer(PEPeer p){
 		}
 
-		public void dataBytesSent(int num_bytes){
+		public void dataBytesSent(long num_bytes){
 		}
 
-		public void protocolBytesSent(int num_bytes){
+		public void protocolBytesSent(long num_bytes){
 
 		}
 
-		public void dataBytesReceived(int num_bytes){
+		public void dataBytesReceived(long num_bytes){
 		}
 
-		public void protocolBytesReceived(int num_bytes){
+		public void protocolBytesReceived(long num_bytes){
 		}
 
 		public void bytesDiscarded(int num_bytes){
@@ -7672,15 +7779,15 @@ public class PEPeerControlImpl extends LogRelation implements PEPeerControl, Dis
 			return(peer.getDownloadRateLimitBytesPerSecond());
 		}
 
-		public int getPermittedBytesToSend(){
-			return(Integer.MAX_VALUE);
+		public long getPermittedBytesToSend(){
+			return(NetworkManager.UNLIMITED_RATE);
 		}
 
 		public void permittedSendBytesUsed(int num){
 		}
 
-		public int getPermittedBytesToReceive(){
-			return(Integer.MAX_VALUE);
+		public long getPermittedBytesToReceive(){
+			return(NetworkManager.UNLIMITED_RATE);
 		}
 
 		public void permittedReceiveBytesUsed(int num){

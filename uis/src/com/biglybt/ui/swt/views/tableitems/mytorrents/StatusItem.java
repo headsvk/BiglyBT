@@ -389,15 +389,23 @@ public class StatusItem
 				int cursor_id;
 
 				if (!text.contains("http://")){
+					
+					if ( dm.getUserData( CLICK_KEY ) != null ){
 
-					dm.setUserData( CLICK_KEY, null );
+						dm.setUserData( CLICK_KEY, null );
+					}
 
 					cursor_id = SWT.CURSOR_ARROW;
 
 				}else{
 
-					dm.setUserData( CLICK_KEY, text );
-
+					String existing = (String)dm.getUserData( CLICK_KEY );
+					
+					if ( existing == null || !existing.equals(text)){
+					
+						dm.setUserData( CLICK_KEY, text );
+					}
+					
 					cursor_id = SWT.CURSOR_HAND;
 
 					clickable = true;
@@ -421,7 +429,11 @@ public class StatusItem
 
 				Color color = null;
 				if (state == DownloadManager.STATE_SEEDING) {
-					color = Colors.blues[Colors.BLUES_MIDDARK];
+					if ( Utils.isDarkAppearanceNativeWindows()){
+						color = Colors.bluesFixed[Colors.BLUES_MIDDARK];
+					}else{
+						color = Colors.blues[Colors.BLUES_MIDDARK];
+					}
 				} else if (state == DownloadManager.STATE_ERROR) {
 					color = Colors.colorError;
 				} else {

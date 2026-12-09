@@ -87,9 +87,24 @@ TRTrackerBTAnnouncerImpl
 
 	private static final int OVERRIDE_PERIOD			= 10*1000;
 
-	private static final Timer	tracker_timer_public 	= new Timer( "Tracker Announce Public Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
-	private static final Timer	tracker_timer_private	= new Timer( "Tracker Announce Private Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
-
+	private static final Timer	tracker_timer_public;
+	private static final Timer	tracker_timer_private;
+	
+	static{
+		if ( AEThreadVirtual.areBetterVirtualThreadsAvailable()){
+			
+			tracker_timer_public 	= new TimerVirtual( "Tracker Announce Public Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
+			
+			tracker_timer_private	= new TimerVirtual( "Tracker Announce Private Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
+			
+		}else{
+			
+			tracker_timer_public 	= new Timer( "Tracker Announce Public Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
+			
+			tracker_timer_private	= new Timer( "Tracker Announce Private Timer", COConfigurationManager.getIntParameter( ConfigKeys.Tracker.ICFG_TRACKER_CLIENT_CONCURRENT_ANNOUNCE ));
+		}
+	}
+	
 	private static final AllTrackers	all_trackers = AllTrackersManager.getAllTrackers();
 
 	static void
@@ -241,6 +256,30 @@ TRTrackerBTAnnouncerImpl
 								final private int	public_pending	= tracker_timer_public.getEventCount( SystemTime.getCurrentTime());
 								final private int	private_pending	= tracker_timer_private.getEventCount( SystemTime.getCurrentTime() );
 								
+								final List<String>	public_active;
+								final List<String>	private_active;
+								
+								{
+									List<TimerEvent> events = tracker_timer_public.getActiveEvents();
+									
+									long mono_now = SystemTime.getMonotonousTime();
+									
+									public_active = new ArrayList<String>( events.size());
+									
+									for ( TimerEvent e: events ){
+																				
+										public_active.add( e.getName() + " (" + (mono_now - e.getExecutionStartMonoTime()) + " " + MessageText.getString( "ConfigView.section.stats.millis.short" ) + ")");									}
+									
+									events = tracker_timer_private.getActiveEvents();
+									
+									private_active = new ArrayList<String>( events.size());
+									
+									for ( TimerEvent e: events ){
+										
+										private_active.add( e.getName() + " (" + (mono_now - e.getExecutionStartMonoTime()) + " " + MessageText.getString( "ConfigView.section.stats.millis.short" ) + ")");						
+									}
+								}
+								
 								public long
 								getPublicLagMillis()
 								{
@@ -251,6 +290,20 @@ TRTrackerBTAnnouncerImpl
 								getPrivateLagMillis()
 								{
 									return( private_lag );
+								}
+								
+								@Override
+								public List<String> 
+								getPublicActive()
+								{
+									return( public_active );
+								}
+								
+								@Override
+								public List<String> 
+								getPrivateActive()
+								{	
+									return( private_active );
 								}
 								
 								public int
@@ -359,6 +412,7 @@ TRTrackerBTAnnouncerImpl
 	private long				current_time_to_wait_secs;
 	private final boolean		manual_control;
 
+	private final int	dispersal_random = RandomUtils.nextInt( 10 );
 	private long		tracker_interval;
 	private long		tracker_min_interval;
 
@@ -403,6 +457,7 @@ TRTrackerBTAnnouncerImpl
 	private byte autoUDPprobeEvery = 1;
 	private int autoUDPProbeSuccessCount;
 
+	private InetSocketAddress working_udp_ia;
 
 	private String tracker_id = "";
 
@@ -504,7 +559,7 @@ TRTrackerBTAnnouncerImpl
 			{
 				if ( manual_control ){
 
-					requestUpdateSupport();
+					requestUpdateSupport( this_event );
 
 					return;
 				}
@@ -513,7 +568,7 @@ TRTrackerBTAnnouncerImpl
 
 				try{
 
-					secs_to_wait = requestUpdateSupport();
+					secs_to_wait = requestUpdateSupport( this_event );
 
 					if ( tracker_state != TRTrackerAnnouncer.TS_STOPPED ){
 						
@@ -696,6 +751,8 @@ TRTrackerBTAnnouncerImpl
 
 		}
 
+		secs_to_wait += dispersal_random;
+		
 		return( secs_to_wait );
 	}
 
@@ -931,7 +988,8 @@ TRTrackerBTAnnouncerImpl
 	}
 
 	protected long
-	requestUpdateSupport()
+	requestUpdateSupport(
+		TimerEvent		timer_event )
 	{
 
 		boolean	clear_progress = true;
@@ -975,7 +1033,7 @@ TRTrackerBTAnnouncerImpl
 
 				}else if ( tracker_state != TRTrackerAnnouncer.TS_STOPPED ){
 
-					response = stopSupport();
+					response = stopSupport( timer_event );
 
 					if ( response.getStatus() == TRTrackerAnnouncerResponse.ST_ONLINE ){
 
@@ -994,7 +1052,7 @@ TRTrackerBTAnnouncerImpl
 					// always go through the "start" phase, even if we're already complete
 					// as some trackers insist on the initial "start"
 
-				response = startSupport();
+				response = startSupport( timer_event );
 
 				if ( response.getStatus() == TRTrackerAnnouncerResponse.ST_ONLINE ){
 
@@ -1004,7 +1062,7 @@ TRTrackerBTAnnouncerImpl
 
 				if ( !complete_reported ){
 
-					response = completeSupport();
+					response = completeSupport( timer_event );
 
 						// treat the "complete" as processed if the tracker replies either OK or an explicit
 						// error. In particular, if the tracker has returned an error to control seed limits
@@ -1020,12 +1078,12 @@ TRTrackerBTAnnouncerImpl
 				}else{
 					tracker_state = TRTrackerAnnouncer.TS_COMPLETED;
 
-					response = updateSupport();
+					response = updateSupport( timer_event );
 				}
 
 			}else{
 
-				response = updateSupport();
+				response = updateSupport( timer_event );
 			}
 
 			if ( response != null ){
@@ -1111,45 +1169,46 @@ TRTrackerBTAnnouncerImpl
 		}
 	}
 
-	protected TRTrackerAnnouncerResponseImpl startSupport() {
+	protected TRTrackerAnnouncerResponseImpl startSupport( TimerEvent timer_event ) {
 		if (Logger.isEnabled())
 			Logger.log(new LogEvent(torrent, LOGID, "Tracker Announcer is sending "
 					+ "a start Request"));
 
-    return (update("started"));
+    return (update("started", timer_event ));
   }
 
-  protected TRTrackerAnnouncerResponseImpl completeSupport() {
+  protected TRTrackerAnnouncerResponseImpl completeSupport( TimerEvent timer_event ) {
   	if (Logger.isEnabled())
 			Logger.log(new LogEvent(torrent, LOGID, "Tracker Announcer is sending "
 					+ "a completed Request"));
 
-		return (update("completed"));
+		return (update("completed", timer_event));
   }
 
-  protected TRTrackerAnnouncerResponseImpl stopSupport() {
+  protected TRTrackerAnnouncerResponseImpl stopSupport( TimerEvent timer_event ) {
   	if (Logger.isEnabled())
 			Logger.log(new LogEvent(torrent, LOGID, "Tracker Announcer is sending "
 					+ "a stopped Request"));
 
-    return (update("stopped"));
+    return (update("stopped", timer_event));
   }
 
-  protected TRTrackerAnnouncerResponseImpl updateSupport() {
+  protected TRTrackerAnnouncerResponseImpl updateSupport( TimerEvent timer_event ) {
   	if (Logger.isEnabled())
 			Logger.log(new LogEvent(torrent, LOGID, "Tracker Announcer is sending "
 					+ "an update Request"));
 
-    return update("");
+    return update("", timer_event);
   }
 
   	private TRTrackerAnnouncerResponseImpl
 	update(
-		String evt )
+		String 		evt,
+		TimerEvent	timer_event )
   	{
   		// this method filters out any responses incompatible with the network selection
 
-  		TRTrackerAnnouncerResponseImpl	resp = update2( evt );
+  		TRTrackerAnnouncerResponseImpl	resp = update2( evt, timer_event );
 
   		TRTrackerAnnouncerResponsePeer[]	peers = resp.getPeers();
 
@@ -1202,9 +1261,9 @@ TRTrackerBTAnnouncerImpl
   	}
 
     private TRTrackerAnnouncerResponseImpl
-    update2(String evt)
+    update2(String evt, TimerEvent timer_event )
     {
-    	TRTrackerAnnouncerResponseImpl resp = update2Support( evt );
+    	TRTrackerAnnouncerResponseImpl resp = update2Support( evt, timer_event );
     
     	URL url = resp.getURL();
     	
@@ -1217,7 +1276,7 @@ TRTrackerBTAnnouncerImpl
     }
     
   private TRTrackerAnnouncerResponseImpl
-  update2Support(String evt)
+  update2Support(String evt, TimerEvent event )
   {
   	TRTrackerAnnouncerResponseImpl	last_failure_resp = null;
 
@@ -1266,7 +1325,7 @@ TRTrackerBTAnnouncerImpl
 		  
 		  try{
 
-			request_obj =  constructRequest( evt,original_url );
+			request_obj =  constructRequest( evt, original_url, event );
 			
 			all_trackers.addActiveRequest( request_obj );
 			
@@ -1742,318 +1801,354 @@ TRTrackerBTAnnouncerImpl
 
  		throws IOException
  	{
- 		TRTrackerUtils.checkForBlacklistedURLs( original_reqUrl );
-
- 		URL reqUrl = TRTrackerUtils.adjustURLForHosting( original_reqUrl );
-
- 		reqUrl = AddressUtils.adjustURL( reqUrl );
-
- 		if ( reqUrl != original_reqUrl ){
-			if (Logger.isEnabled()){
-				Logger.log(new LogEvent(torrent, LOGID,
-						"    HTTP: url adjusted to " + reqUrl ));
-			}
- 		}
-
- 		String	failure_reason = null;
-
- 		HttpURLConnection con;
-
- 		Properties	http_properties = new Properties();
-
- 		http_properties.put( ClientIDGenerator.PR_URL, reqUrl );
-
- 		if ( proxy != null ){
-
- 			http_properties.put( ClientIDGenerator.PR_PROXY, proxy );
- 		}
-
- 		if ( enable_sni_hack ){
-
- 			http_properties.put( ClientIDGenerator.PR_SNI_HACK, true );
- 		}
-
  		try{
- 			ClientIDManagerImpl.getSingleton().generateHTTPProperties( torrent_hash_target.getBytes(), http_properties );
-
- 		}catch( ClientIDException e ){
-
- 			throw( new IOException( e.getMessage()));
- 		}
-
- 		reqUrl = (URL)http_properties.get( ClientIDGenerator.PR_URL );
-
- 		boolean	is_https = reqUrl.getProtocol().equalsIgnoreCase("https");
-
- 		if ( is_https ){
-
- 			// see ConfigurationChecker for SSL client defaults
-
- 			HttpsURLConnection ssl_con;
-
- 			if ( proxy == null ){
-
- 				ssl_con = (HttpsURLConnection)reqUrl.openConnection();
-
- 			}else{
-
- 				ssl_con = (HttpsURLConnection)reqUrl.openConnection( proxy );
-
- 			}
-
- 				// allow for certs that contain IP addresses rather than dns names
-
- 			if ( !internal_error_hack ){
-
-	 			ssl_con.setHostnameVerifier(
-	 					new HostnameVerifier()
-	 					{
-	 						@Override
-						  public boolean
-	 						verify(
-	 								String		host,
-									SSLSession	session )
-	 						{
-	 							return( true );
-	 						}
-	 					});
- 			}
-
-			if ( dh_hack ){
-
-				UrlUtils.DHHackIt( ssl_con );
-			}
-
- 			if ( !first_effort ){
-
- 					// meh, some https trackers are just screwed
-
-				TrustManager[] trustAllCerts = SESecurityManager.getAllTrustingTrustManager();
-
-				try{
-					SSLContext sc = SSLContext.getInstance("SSL");
-
-					sc.init(null, trustAllCerts, RandomUtils.SECURE_RANDOM);
-
-					SSLSocketFactory factory = sc.getSocketFactory();
-
-					ssl_con.setSSLSocketFactory( factory );
-
-				}catch( Throwable e ){
+	 		TRTrackerUtils.checkForBlacklistedURLs( original_reqUrl );
+	
+	 		URL reqUrl = TRTrackerUtils.adjustURLForHosting( original_reqUrl );
+	
+	 		reqUrl = AddressUtils.adjustURL( reqUrl );
+	
+	 		if ( reqUrl != original_reqUrl ){
+				if (Logger.isEnabled()){
+					Logger.log(new LogEvent(torrent, LOGID,
+							"    HTTP: url adjusted to " + reqUrl ));
 				}
- 			}
-
- 			con = ssl_con;
-
- 		}else{
-
- 			if ( proxy == null ){
-
- 				con = (HttpURLConnection) reqUrl.openConnection();
-
- 			}else{
-
-				con = (HttpURLConnection) reqUrl.openConnection( proxy );
- 			}
- 		}
-
-			// we want this true but some plugins (grrr) set the global default not to follow
-			// redirects
-
-		con.setInstanceFollowRedirects( true );
-
- 		String	user_agent = (String)http_properties.get( ClientIDGenerator.PR_USER_AGENT );
-
- 		if ( user_agent != null ){
-
- 			con.setRequestProperty("User-Agent", user_agent );
- 		}
-
- 		con.setRequestProperty("Connection", "close" );
-
- 		// some trackers support gzip encoding of replies
-
- 		con.addRequestProperty("Accept-Encoding","gzip");
-
- 		try{
-
- 			try{
- 				con.connect();
-
-			}catch( AEProxyFactory.UnknownHostException e ){
-
-				throw( new UnknownHostException( e.getMessage()));
-
-			}catch( IOException e ){
-
-				if ( is_https ){
-
-					String msg = Debug.getNestedExceptionMessage( e );
-
-					if ( msg.contains( "unrecognized_name" )){
-
-						// SNI borkage - used to fix by globally disabling SNI but this screws too many other things
-
-						enable_sni_hack = true;
-
-					}else if ( msg.contains( "internal_error" ) || msg.contains( "handshake_failure" )){
-
-						internal_error_hack = true;
-
-					}else if ( msg.contains( "DH keypair" )){
-
-						dh_hack = true;
+	 		}
+	
+	 		String	failure_reason = null;
+	
+	 		HttpURLConnection con;
+	
+	 		Properties	http_properties = new Properties();
+	
+	 		http_properties.put( ClientIDGenerator.PR_URL, reqUrl );
+	
+	 		if ( proxy != null ){
+	
+	 			http_properties.put( ClientIDGenerator.PR_PROXY, proxy );
+	 		}
+	
+	 		if ( enable_sni_hack ){
+	
+	 			http_properties.put( ClientIDGenerator.PR_SNI_HACK, true );
+	 		}
+	
+	 		try{
+	 			ClientIDManagerImpl.getSingleton().generateHTTPProperties( torrent_hash_target.getBytes(), http_properties );
+	
+	 		}catch( ClientIDException e ){
+	
+	 			throw( new IOException( e.getMessage()));
+	 		}
+	
+	 		reqUrl = (URL)http_properties.get( ClientIDGenerator.PR_URL );
+	
+	 		boolean	is_https = reqUrl.getProtocol().equalsIgnoreCase("https");
+	
+	 		if ( is_https ){
+	
+	 			// see ConfigurationChecker for SSL client defaults
+	
+	 			HttpsURLConnection ssl_con;
+	
+	 			if ( proxy == null ){
+	
+	 				ssl_con = (HttpsURLConnection)reqUrl.openConnection();
+	
+	 			}else{
+	
+	 				ssl_con = (HttpsURLConnection)reqUrl.openConnection( proxy );
+	
+	 			}
+	
+	 				// allow for certs that contain IP addresses rather than dns names
+	
+	 			if ( !internal_error_hack ){
+	
+		 			ssl_con.setHostnameVerifier(
+		 					new HostnameVerifier()
+		 					{
+		 						@Override
+							  public boolean
+		 						verify(
+		 								String		host,
+										SSLSession	session )
+		 						{
+		 							return( true );
+		 						}
+		 					});
+	 			}
+	
+				if ( dh_hack ){
+	
+					UrlUtils.DHHackIt( ssl_con );
+				}
+	
+	 			if ( !first_effort ){
+	
+	 					// meh, some https trackers are just screwed
+	
+					TrustManager[] trustAllCerts = SESecurityManager.getAllTrustingTrustManager();
+	
+					try{
+						SSLContext sc = SSLContext.getInstance("SSL");
+	
+						sc.init(null, trustAllCerts, RandomUtils.SECURE_RANDOM);
+	
+						SSLSocketFactory factory = sc.getSocketFactory();
+	
+						ssl_con.setSSLSocketFactory( factory );
+	
+					}catch( Throwable e ){
 					}
+	 			}
+	
+	 			con = ssl_con;
+	
+	 		}else{
+	
+	 			if ( proxy == null ){
+	
+	 				con = (HttpURLConnection) reqUrl.openConnection();
+	
+	 			}else{
+	
+					con = (HttpURLConnection) reqUrl.openConnection( proxy );
+	 			}
+	 		}
+	
+				// we want this true but some plugins (grrr) set the global default not to follow
+				// redirects
+	
+			con.setInstanceFollowRedirects( true );
+	
+	 		String	user_agent = (String)http_properties.get( ClientIDGenerator.PR_USER_AGENT );
+	
+	 		if ( user_agent != null ){
+	
+	 			con.setRequestProperty("User-Agent", user_agent );
+	 		}
+	
+	 		con.setRequestProperty("Connection", "close" );
+	
+	 		// some trackers support gzip encoding of replies
+	
+	 		con.addRequestProperty("Accept-Encoding","gzip");
+	
+	 		try{
+	
+	 			try{
+	 				con.connect();
+	
+				}catch( AEProxyFactory.UnknownHostException e ){
+	
+					throw( new UnknownHostException( e.getMessage()));
+	
+				}catch( IOException e ){
+	
+					if ( is_https ){
+	
+						String msg = Debug.getNestedExceptionMessage( e );
+	
+						if ( msg.contains( "unrecognized_name" )){
+	
+							// SNI borkage - used to fix by globally disabling SNI but this screws too many other things
+	
+							enable_sni_hack = true;
+	
+						}else if ( msg.contains( "internal_error" ) || msg.contains( "handshake_failure" )){
+	
+							internal_error_hack = true;
+	
+						}else if ( msg.contains( "DH keypair" )){
+	
+							dh_hack = true;
+						}
+					}
+	
+					throw( e );
 				}
-
-				throw( e );
-			}
-
- 			InputStream is = null;
-
- 			try{
-
- 				is = con.getInputStream();
-
- 				String	resulting_url_str = con.getURL().toString();
-
- 				if ( !reqUrl.toString().equals( resulting_url_str )){
-
- 						// some kind of redirect has occurred. Unfortunately we can't get at the underlying
- 						// redirection reason (temp, perm etc) so we support the use of an explicit indicator
- 						// in the resulting url
-
- 					String	marker = "permredirect=1";
-
- 					int	pos = resulting_url_str.indexOf( marker );
-
- 					if ( pos != -1 ){
-
- 						pos = pos-1;	// include the '&' or '?'
-
- 						try{
- 							URL	redirect_url =
- 								new URL( resulting_url_str.substring(0,pos));
-
-  							tracker_url[0]	= redirect_url;
-
- 						}catch( Throwable e ){
- 							Debug.printStackTrace(e);
- 						}
- 					}
- 				}
-
- 				String encoding = con.getHeaderField( "content-encoding");
-
- 				boolean	gzip = encoding != null && encoding.equalsIgnoreCase("gzip");
-
- 				// System.out.println( "encoding = " + encoding );
-
- 				if ( gzip ){
-
- 					is = new GZIPInputStream( is );
- 				}
-
- 					// there are some trackers out there that don't set content length correctly
- 					// so we can't reliably use it :(
-
- 				int content_length = -1; //con.getContentLength();
-
- 				//      System.out.println(length);
-
- 				byte[] data = new byte[1024];
-
- 				int	num_read = 0;
-
- 				// some trackers don't return content-length
-
- 				while ( content_length <= 0 || num_read < content_length ){
-
- 					try{
- 						int	len = is.read(data);
-
- 						if ( len > 0 ){
-
- 							message.write(data, 0, len);
-
- 							num_read += len;
-
- 							if ( num_read > 128*1024 ){
-
- 									// someone's sending us junk, bail out
-
- 								message.reset();
-
- 								throw( new Exception( "Tracker response invalid (too large)" ));
-
- 							}
- 						}else if ( len == 0 ){
-
- 							Thread.sleep(20);
-
- 						}else{
-
+	
+	 			InputStream is = null;
+	
+	 			try{
+	
+	 				is = con.getInputStream();
+	
+	 				String	resulting_url_str = con.getURL().toString();
+	
+	 				if ( !reqUrl.toString().equals( resulting_url_str )){
+	
+	 						// some kind of redirect has occurred. Unfortunately we can't get at the underlying
+	 						// redirection reason (temp, perm etc) so we support the use of an explicit indicator
+	 						// in the resulting url
+	
+	 					String	marker = "permredirect=1";
+	
+	 					int	pos = resulting_url_str.indexOf( marker );
+	
+	 					if ( pos != -1 ){
+	
+	 						pos = pos-1;	// include the '&' or '?'
+	
+	 						try{
+	 							URL	redirect_url =
+	 								new URL( resulting_url_str.substring(0,pos));
+	
+	  							tracker_url[0]	= redirect_url;
+	
+	 						}catch( Throwable e ){
+	 							Debug.printStackTrace(e);
+	 						}
+	 					}
+	 				}
+	
+	 				String encoding = con.getHeaderField( "content-encoding");
+	
+	 				boolean	gzip = encoding != null && encoding.equalsIgnoreCase("gzip");
+	
+	 				// System.out.println( "encoding = " + encoding );
+	
+	 				if ( gzip ){
+	
+	 					is = new GZIPInputStream( is );
+	 				}
+	
+	 					// there are some trackers out there that don't set content length correctly
+	 					// so we can't reliably use it :(
+	
+	 				int content_length = -1; //con.getContentLength();
+	
+	 				//      System.out.println(length);
+	
+	 				byte[] data = new byte[1024];
+	
+	 				int	num_read = 0;
+	
+	 				// some trackers don't return content-length
+	
+	 				while ( content_length <= 0 || num_read < content_length ){
+	
+	 					try{
+	 						int	len = is.read(data);
+	
+	 						if ( len > 0 ){
+	
+	 							message.write(data, 0, len);
+	
+	 							num_read += len;
+	
+	 							if ( num_read > 128*1024 ){
+	
+	 									// someone's sending us junk, bail out
+	
+	 								message.reset();
+	
+	 								throw( new Exception( "Tracker response invalid (too large)" ));
+	
+	 							}
+	 						}else if ( len == 0 ){
+	
+	 							Thread.sleep(20);
+	
+	 						}else{
+	
+	 							break;
+	 						}
+	
+	 					}catch (Exception e){
+	
+	 						if (Logger.isEnabled()) {
+								Logger.log(new LogEvent(torrent, LOGID,
+										"Exception while Requesting Tracker", e));
+								
+								String str = message.toString();
+								
+								if ( str.length() > 128 ){
+									
+									str = str.substring( 0, 128 ) + "...";
+								}
+								
+								Logger.log(new LogEvent(torrent, LOGID, LogEvent.LT_ERROR,
+										"Message received was : " + str));
+							}
+	
+	 						failure_reason = exceptionToString( con, e );
+	
+	 						break;
+	 					}
+	 				}
+	
+	 			}catch( SSLException e ){
+	
+	 					// gotta let this through as an exception as it drives the auto-cert install process
+	
+	 				throw( e );
+	
+	 			}catch (Exception e){
+	
+	 				//e.printStackTrace();
+	 				
+	 				if ( e instanceof FileNotFoundException ){
+	 					
+	 					e = new FileNotFoundException( original_reqUrl.toExternalForm());
+	 				}
+	 				
+	 				failure_reason = exceptionToString( con, e );
+	
+	 			}finally{
+	
+	 				if (is != null) {
+	
+	 					try {
+	 						is.close();
+	
+	 					}catch (Exception e) {
+	 					}
+	
+	 					is = null;
+	 				}
+	 			}
+	 		}finally{
+	 			con.disconnect();
+	 		}
+	
+	 		return( failure_reason );
+	 		
+ 		}catch( IOException e ){
+ 			
+ 			String msg = e.getMessage();
+ 			
+ 			if ( msg != null ){
+ 				
+ 					// use the original tracker URL in the exception message
+ 				
+ 				int start = msg.toLowerCase().indexOf( "http" );
+ 				
+ 				if ( start != -1 ){
+ 					
+ 					int end = -1;
+ 					
+ 					for ( int i=start+1;i<msg.length();i++){
+ 						
+ 						char c = msg.charAt(i);
+ 						
+ 						if ( Character.isWhitespace(c) || c == ')' ){
+ 							
+ 							end = i;
+ 							
  							break;
  						}
-
- 					}catch (Exception e){
-
- 						if (Logger.isEnabled()) {
-							Logger.log(new LogEvent(torrent, LOGID,
-									"Exception while Requesting Tracker", e));
-							
-							String str = message.toString();
-							
-							if ( str.length() > 128 ){
-								
-								str = str.substring( 0, 128 ) + "...";
-							}
-							
-							Logger.log(new LogEvent(torrent, LOGID, LogEvent.LT_ERROR,
-									"Message received was : " + str));
-						}
-
- 						failure_reason = exceptionToString( con, e );
-
- 						break;
  					}
- 				}
-
- 			}catch( SSLException e ){
-
- 					// gotta let this through as an exception as it drives the auto-cert install process
-
- 				throw( e );
-
- 			}catch (Exception e){
-
- 				//e.printStackTrace();
- 				
- 				if ( e instanceof FileNotFoundException ){
  					
- 					e = new FileNotFoundException( original_reqUrl.toExternalForm());
- 				}
- 				
- 				failure_reason = exceptionToString( con, e );
-
- 			}finally{
-
- 				if (is != null) {
-
- 					try {
- 						is.close();
-
- 					}catch (Exception e) {
- 					}
-
- 					is = null;
- 				}
+ 					msg = msg.substring(0,start) + tracker_url[0] + (end==-1?"":msg.substring(end));
+ 					
+ 	 				e = new IOException( msg );
+ 				} 						
  			}
- 		}finally{
- 			con.disconnect();
+ 			
+ 			throw( e );
  		}
-
- 		return( failure_reason );
  	}
 
  	protected String
@@ -2064,6 +2159,13 @@ TRTrackerBTAnnouncerImpl
  	{
  		long timeout = is_probe?10000: PRUDPPacket.DEFAULT_UDP_TIMEOUT;
 
+ 	    String	tracker_network			= AENetworkClassifier.categoriseAddress( original_reqUrl.getHost());
+
+ 		if ( tracker_network != AENetworkClassifier.AT_PUBLIC ){
+ 			
+ 			timeout *= 2;
+ 		}
+ 		
  		URL reqUrl = TRTrackerUtils.adjustURLForHosting( original_reqUrl );
 
  		if ( reqUrl != original_reqUrl ){
@@ -2084,7 +2186,27 @@ TRTrackerBTAnnouncerImpl
 
  			int handler_port = UDPNetworkManager.getSingleton().getUDPNonDataListeningPortNumber();
  			
- 			List<InetSocketAddress>	url_addresses = UrlUtils.getURLAddresses( reqUrl );
+ 			int retries = PRUDPPacketTracker.DEFAULT_RETRY_COUNT;
+ 			
+ 			List<InetSocketAddress>	url_addresses = UrlUtils.getAllByName( reqUrl );
+ 			
+ 			if ( url_addresses.isEmpty()){
+ 				
+ 				throw( new Exception( "Host has no addresses" ));
+ 			}
+ 			
+ 			if ( url_addresses.size() > 1 ){
+ 				
+ 				Collections.shuffle(url_addresses);
+ 				
+ 				if ( working_udp_ia != null ){
+ 					
+ 					if ( url_addresses.remove( working_udp_ia )){
+ 						
+ 						url_addresses.add( 0, working_udp_ia );
+ 					}
+ 				}
+ 			}
  			
  			Throwable last_error = null;
  			
@@ -2104,11 +2226,11 @@ TRTrackerBTAnnouncerImpl
  				try{
 	 	 			PRUDPPacketHandler handler = PRUDPPacketHandlerFactory.getHandler( handler_port );
 	
-	 	 			handler = handler.openSession( destination );
+	 	 			handler = handler.openSession( destination, peer_networks, "Tracker announce" );
 	
 		 			try{
 		
-			 			for (int retry_loop=0;retry_loop<PRUDPPacketTracker.DEFAULT_RETRY_COUNT;retry_loop++){
+			 			for (int retry_loop=0;retry_loop<retries;retry_loop++){
 		
 			 				try{
 		
@@ -2270,6 +2392,8 @@ TRTrackerBTAnnouncerImpl
 		
 						 					message.write( data );
 		
+						 					working_udp_ia = destination;
+						 					
 						 					return( null );
 		
 					 					}
@@ -2286,7 +2410,9 @@ TRTrackerBTAnnouncerImpl
 					 					map.put( "complete", new Long(announce_reply.getSeeders()));
 					 					map.put( "incomplete", new Long(announce_reply.getLeechers()));
 		
-					 					if ( announce_reply.isIPV6()){
+					 					int at = announce_reply.getAddressType();
+					 					
+					 					if ( at == PRUDPPacketReplyAnnounce2.AT_IPV6 ){
 					 						
 					 						byte[] v6peers = new byte[addresses.length*18];
 					 						
@@ -2305,7 +2431,7 @@ TRTrackerBTAnnouncerImpl
 						 						
 						 						pos++;
 						 					}
-					 					}else{
+					 					}else if ( at == PRUDPPacketReplyAnnounce2.AT_IPV4 ){
 					 						
 						 					List	peers = new ArrayList();
 		
@@ -2320,12 +2446,24 @@ TRTrackerBTAnnouncerImpl
 						 						peer.put( "ip", PRHelpers.bytesToAddress(addresses[i]).getBytes());
 						 						peer.put( "port", new Long( ports[i]));
 						 					}
+					 					}else{
+					 						
+					 						byte[] peers = new byte[addresses.length*32];
+					 						
+					 						for ( int i=0;i<addresses.length;i++){
+					 							
+					 							System.arraycopy( addresses[i], 0, peers, i*32, 32 );
+					 						}
+					 						
+					 						map.put( "peers", peers );
 					 					}
 		
 					 					byte[] data = BEncoder.encode( map );
 		
 					 					message.write( data );
 		
+					 					working_udp_ia = destination;
+
 					 					return( null );
 		
 					 				}
@@ -2339,7 +2477,7 @@ TRTrackerBTAnnouncerImpl
 					 		}catch( PRUDPPacketHandlerException e ){
 		
 					 			if ( e.getMessage() == null ||
-									!e.getMessage().contains("timed out")){
+									!Debug.getNestedExceptionMessage(e).contains("timed out")){
 		
 					 				throw( e );
 					 			}
@@ -2352,6 +2490,9 @@ TRTrackerBTAnnouncerImpl
  				}catch( Throwable e){
  					
  					last_error = e;
+ 					
+ 					retries	= 1;
+ 					timeout = 10*1000;	// if we have lots of addresses we don't want to be wasting loads of time
  				}
  			}
  			
@@ -2475,8 +2616,9 @@ TRTrackerBTAnnouncerImpl
 
   private TRTrackerAnnouncerRequestImpl
   constructRequest(
-  	String 	evt,
-	URL		_url)
+  	String 		evt,
+	URL			_url,
+	TimerEvent	timer_event )
 
   	throws Exception
   {
@@ -2505,6 +2647,11 @@ TRTrackerBTAnnouncerImpl
   	
   	if ( att != null ){
   
+  		if ( timer_event != null ){
+  		
+  			timer_event.setName( att.getTrackerName());
+  		}
+  		
   		Map<String,Object>	options = att.getOptions();
   		
   		if ( options != null ){
@@ -2787,7 +2934,7 @@ TRTrackerBTAnnouncerImpl
 
 	if ( az_tracker && !stopped ){
 
-		int up = announce_data_provider.getUploadSpeedKBSec( evt.equals( "started" ));
+		long up = announce_data_provider.getUploadSpeedKBSec( evt.equals( "started" ));
 
 		if ( up > 0 ){
 
@@ -3652,10 +3799,10 @@ TRTrackerBTAnnouncerImpl
 
 						int peers_length = meta_peers.size();
 
-				  	 if (Logger.isEnabled()) {
+						if (Logger.isEnabled()) {
 								Logger.log(new LogEvent(torrent, LOGID,
 										"ANNOUNCE old style non-compact: num=" + peers_length));
-					   }
+						}
 
 						if ( crypto_flags != null && peers_length != crypto_flags.length ){
 
@@ -3783,9 +3930,22 @@ TRTrackerBTAnnouncerImpl
 
 			  					byte[] i2p_id 		= new byte[32];
 			  					byte[] peer_peer_id = new byte[20];
-
+		  					
 			  					System.arraycopy( meta_peers, i, i2p_id, 0, 32 );
 			  					System.arraycopy( meta_peers, i, peer_peer_id, 0, 20 );
+			  					
+			  					boolean all_z = true;
+			  					for ( int j=0;j<i2p_id.length;j++){
+			  						if ( i2p_id[j] != 0 ){
+			  							all_z = false;
+			  							break;
+			  						}
+			  					}
+			  					
+			  					if ( all_z ){
+			  						// invalid address
+			  						continue;
+			  					}
 
 			  					String hostname = Base32.encode( i2p_id ).toLowerCase(Locale.US) + ".b32.i2p";
 
@@ -4430,6 +4590,13 @@ TRTrackerBTAnnouncerImpl
 		return( helper.getTrackerResponseCache());
 	}
 
+	@Override
+	public void
+	clearTrackerResponseCache()
+	{
+		helper.clearTrackerResponseCache();
+	}
+	
 	@Override
 	public TrackerPeerSource
 	getTrackerPeerSource(

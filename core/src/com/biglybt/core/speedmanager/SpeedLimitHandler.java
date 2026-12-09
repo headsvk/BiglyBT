@@ -21,9 +21,10 @@
 package com.biglybt.core.speedmanager;
 
 import java.io.File;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
-import java.nio.file.FileSystem;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -38,6 +39,8 @@ import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.global.GlobalManager;
 import com.biglybt.core.global.GlobalManagerStats;
 import com.biglybt.core.internat.MessageText;
+import com.biglybt.core.ipfilter.IpFilter;
+import com.biglybt.core.ipfilter.IpFilterManagerFactory;
 import com.biglybt.core.networkmanager.LimitedRateGroup;
 import com.biglybt.core.networkmanager.Transport;
 import com.biglybt.core.peer.PEPeer;
@@ -88,6 +91,8 @@ SpeedLimitHandler
 	private static final Object PEER_LT_WAIT_START_KEY	= new Object();
 	private static final Object PEER_ASN_WAIT_START_KEY	= new Object();
 	
+	private static final IpFilter	ip_filter	= IpFilterManagerFactory.getSingleton().getIPFilter();
+
 	public static SpeedLimitHandler
 	getSingleton(
 		Core core )
@@ -336,7 +341,7 @@ SpeedLimitHandler
 						"Pausing all downloads due to pause_all rule" );
 			}
 
-			gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads ));
+			gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads, GlobalManager.PS_SPEED_LIMIT_HANDLER ));
 
 			rule_pause_all_active = true;
 
@@ -353,7 +358,7 @@ SpeedLimitHandler
 								"Resuming all downloads as pause_all rule no longer applies" );
 					}
 
-					gm_dispatcher.dispatch(()->gm.resumeDownloads( true ));
+					gm_dispatcher.dispatch(()->gm.resumeDownloads( true, GlobalManager.PS_SPEED_LIMIT_HANDLER ));
 				}
 			}
 
@@ -378,7 +383,7 @@ SpeedLimitHandler
 					"Pausing all downloads as network limit exceeded" );
 			}
 
-			gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads ));
+			gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads, GlobalManager.PS_SPEED_LIMIT_HANDLER ));
 
 			net_limit_pause_all_active = true;
 
@@ -395,7 +400,7 @@ SpeedLimitHandler
 							"Resuming all downloads as network limit no longer exceeded" );
 					}
 
-					gm.resumeDownloads( true );
+					gm.resumeDownloads( true, GlobalManager.PS_SPEED_LIMIT_HANDLER );
 				}
 			}
 
@@ -2785,7 +2790,7 @@ SpeedLimitHandler
 		private final com.biglybt.pif.download.DownloadManager		download_manager;
 		private final Set<String>									has_cats_or_tags;
 
-		final List<Runnable>	listener_removers = new ArrayList<>();
+		final Map<Download,List<Runnable>>	listener_removers = new IdentityHashMap<>();
 
 		private volatile boolean	destroyed;
 
@@ -2809,14 +2814,17 @@ SpeedLimitHandler
 
 				download_manager.removeListener( this );
 
-				for ( Runnable r: listener_removers ){
+				for ( List<Runnable> dl_listeners: listener_removers.values()){
 
-					try{
-						r.run();
-
-					}catch( Throwable e ){
-
-						Debug.out( e );
+					for ( Runnable r: dl_listeners ){
+						
+						try{
+							r.run();
+	
+						}catch( Throwable e ){
+	
+							Debug.out( e );
+						}
 					}
 				}
 
@@ -2841,6 +2849,21 @@ SpeedLimitHandler
 					return;
 				}
 
+				List<Runnable> _dl_listeners = listener_removers.get( download );
+				
+				if ( _dl_listeners == null ){
+					
+					_dl_listeners = new ArrayList<>();
+					
+					listener_removers.put( download, _dl_listeners );
+					
+				}else{
+					
+					Debug.out( "already present" );
+				}
+				
+				List<Runnable> dl_listeners = _dl_listeners;
+				
 				if ( !has_cats_or_tags.isEmpty()){
 
 						// attribute listener
@@ -2914,7 +2937,7 @@ SpeedLimitHandler
 
 						tt.addTagListener( core_download, tag_listener );
 
-						listener_removers.add(
+						dl_listeners.add(
 							new Runnable(){
 								@Override
 								public void run()
@@ -2988,7 +3011,7 @@ SpeedLimitHandler
 											peer_manager.removeListener( listener );
 										}};
 
-								listener_removers.add( pm_listener_remover );
+								dl_listeners.add( pm_listener_remover );
 							}
 
 							Peer[] peers = peer_manager.getPeers();
@@ -3011,7 +3034,7 @@ SpeedLimitHandler
 								
 								current_pm = null;
 								
-								if ( listener_removers.remove( pm_listener_remover  )){
+								if ( dl_listeners.remove( pm_listener_remover  )){
 
 									pm_listener_remover.run();
 									
@@ -3023,7 +3046,7 @@ SpeedLimitHandler
 
 				download.addPeerListener( peer_listener );
 
-				listener_removers.add(
+				dl_listeners.add(
 					new Runnable(){
 						@Override
 						public void run()
@@ -3040,6 +3063,24 @@ SpeedLimitHandler
 		downloadRemoved(
 			Download	download )
 		{
+			synchronized( lock ){
+				
+				List<Runnable> dl_listeners = listener_removers.remove( download );
+				
+				if ( dl_listeners != null ){
+					
+					for ( Runnable r: dl_listeners ){
+
+						try{
+							r.run();
+
+						}catch( Throwable e ){
+
+							Debug.out( e );
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -3716,7 +3757,7 @@ SpeedLimitHandler
 
 						if ( gm.canPauseDownloads( pause_forced_downloads )){
 
-							gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads ));
+							gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads, GlobalManager.PS_SPEED_LIMIT_HANDLER ));
 						}
 					}
 				}
@@ -3762,7 +3803,7 @@ SpeedLimitHandler
 
 			if ( gm.canPauseDownloads( pause_forced_downloads )){
 
-				gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads ));
+				gm_dispatcher.dispatch(()->gm.pauseDownloads( pause_forced_downloads, GlobalManager.PS_SPEED_LIMIT_HANDLER ));
 			}
 		}
 	}
@@ -4264,21 +4305,21 @@ SpeedLimitHandler
 
 	private String
 	formatUp(
-		int	rate )
+		long	rate )
 	{
 		return( "Up=" + format( rate ));
 	}
 
 	private String
 	formatDown(
-		int	rate )
+		long	rate )
 	{
 		return( "Down=" + format( rate ));
 	}
 
 	private String
 	format(
-		int		rate )
+		long		rate )
 	{
 		if ( rate < 0 ){
 
@@ -4370,6 +4411,30 @@ SpeedLimitHandler
     	return( 0 );
     }
 
+    private void
+    exportLong(
+    	Map<String,Object>	map,
+    	String				key,
+    	long				i )
+    {
+    	map.put( key, new Long( i ));
+    }
+
+    private long
+    importLong(
+    	Map<String,Object>	map,
+    	String				key )
+    {
+    	Long	l = (Long)map.get( key );
+
+    	if ( l != null ){
+
+    		return( l.longValue());
+    	}
+
+    	return( 0 );
+    }
+    
     private void
     exportString(
     	Map<String,Object>	map,
@@ -4465,13 +4530,13 @@ SpeedLimitHandler
 	    private boolean		auto_up_enabled;
 	    private boolean		auto_up_seeding_enabled;
 	    private boolean		seeding_limits_enabled;
-	    private int			up_limit;
-	    private int			up_seeding_limit;
-	    private int			down_limit;
+	    private long		up_limit;
+	    private long		up_seeding_limit;
+	    private long		down_limit;
 
 	    private boolean		lan_rates_enabled;
-	    private int			lan_up_limit;
-	    private int			lan_down_limit;
+	    private long		lan_up_limit;
+	    private long		lan_down_limit;
 
 	    private final Map<String,int[]>	download_limits = new HashMap<>();
 	    private final Map<String,int[]>	category_limits = new HashMap<>();
@@ -4490,9 +4555,9 @@ SpeedLimitHandler
 	    	auto_up_seeding_enabled	= importBoolean( map, "ause" );
 	    	seeding_limits_enabled	= importBoolean( map, "sle" );
 
-	    	up_limit			= importInt( map, "ul" );
-	    	up_seeding_limit	= importInt( map, "usl" );
-	    	down_limit			= importInt( map, "dl" );
+	    	up_limit			= importLong( map, "ul" );
+	    	up_seeding_limit	= importLong( map, "usl" );
+	    	down_limit			= importLong( map, "dl" );
 
 	    	if ( map.containsKey( "lre" )){
 
@@ -4504,8 +4569,8 @@ SpeedLimitHandler
 	    		lan_rates_enabled = COConfigurationManager.getBooleanParameter( "LAN Speed Enabled" );
 	    	}
 
-	    	lan_up_limit		= importInt( map, "lul" );
-	    	lan_down_limit		= importInt( map, "ldl" );
+	    	lan_up_limit		= importLong( map, "lul" );
+	    	lan_down_limit		= importLong( map, "ldl" );
 
 
 	    	List<Map<String,Object>>	d_list = (List<Map<String,Object>>)map.get( "dms" );
@@ -4572,13 +4637,13 @@ SpeedLimitHandler
 	    	exportBoolean( map, "ause", auto_up_seeding_enabled );
 	    	exportBoolean( map, "sle", seeding_limits_enabled );
 
-	    	exportInt( map, "ul", up_limit );
-	    	exportInt( map, "usl", up_seeding_limit );
-	    	exportInt( map, "dl", down_limit );
+	    	exportLong( map, "ul", up_limit );
+	    	exportLong( map, "usl", up_seeding_limit );
+	    	exportLong( map, "dl", down_limit );
 
 	    	exportBoolean( map, "lre", lan_rates_enabled );
-	    	exportInt( map, "lul", lan_up_limit );
-	    	exportInt( map, "ldl", lan_down_limit );
+	    	exportLong( map, "lul", lan_up_limit );
+	    	exportLong( map, "ldl", lan_down_limit );
 
 
 	    	List<Map<String,Object>>	d_list = new ArrayList<>();
@@ -4643,13 +4708,13 @@ SpeedLimitHandler
 		    auto_up_enabled 		= COConfigurationManager.getBooleanParameter( TransferSpeedValidator.AUTO_UPLOAD_ENABLED_CONFIGKEY );
 		    auto_up_seeding_enabled = COConfigurationManager.getBooleanParameter( TransferSpeedValidator.AUTO_UPLOAD_SEEDING_ENABLED_CONFIGKEY );
 		    seeding_limits_enabled 	= COConfigurationManager.getBooleanParameter( TransferSpeedValidator.UPLOAD_SEEDING_ENABLED_CONFIGKEY );
-		    up_limit 				= COConfigurationManager.getIntParameter( TransferSpeedValidator.UPLOAD_CONFIGKEY );
-		    up_seeding_limit 		= COConfigurationManager.getIntParameter( TransferSpeedValidator.UPLOAD_SEEDING_CONFIGKEY );
-		    down_limit				= COConfigurationManager.getIntParameter( TransferSpeedValidator.DOWNLOAD_CONFIGKEY );
+		    up_limit 				= COConfigurationManager.getLongParameter( TransferSpeedValidator.UPLOAD_CONFIGKEY );
+		    up_seeding_limit 		= COConfigurationManager.getLongParameter( TransferSpeedValidator.UPLOAD_SEEDING_CONFIGKEY );
+		    down_limit				= COConfigurationManager.getLongParameter( TransferSpeedValidator.DOWNLOAD_CONFIGKEY );
 
 		    lan_rates_enabled 		= COConfigurationManager.getBooleanParameter( "LAN Speed Enabled" );
-		    lan_up_limit 			= COConfigurationManager.getIntParameter( "Max LAN Upload Speed KBs" );
-		    lan_down_limit 			= COConfigurationManager.getIntParameter( "Max LAN Download Speed KBs" );
+		    lan_up_limit 			= COConfigurationManager.getLongParameter( "Max LAN Upload Speed KBs" );
+		    lan_down_limit 			= COConfigurationManager.getLongParameter( "Max LAN Download Speed KBs" );
 
 		    download_limits.clear();
 
@@ -5850,6 +5915,8 @@ SpeedLimitHandler
 			getStats(
 				String		id )
 			{
+				TagFeatureRateLimit current_tag_rl = tag_rl;
+				
 				if ( tag_type == ip_set_tag_type ){
 
 						// need to re-resolve this
@@ -5858,28 +5925,30 @@ SpeedLimitHandler
 
 					if ( t != tag_rl ){
 
-						tag_rl = t;
+						current_tag_rl = tag_rl = t;
 					}
-
 				}
 					// currently protocol/data isn't separated so lump it all in as data
 
-				long[] up 	= tag_rl.getTagUploadTotal();
-				long[] down = tag_rl.getTagDownloadTotal();
-
 				long[] result = new long[4];
 
-				if ( up != null ){
-
-					result[LongTermStats.ST_DATA_UPLOAD] = up[0];
-
+				if ( current_tag_rl != null ){
+					
+					long[] up 	= current_tag_rl.getTagUploadTotal();
+					long[] down = current_tag_rl.getTagDownloadTotal();
+	
+					if ( up != null ){
+	
+						result[LongTermStats.ST_DATA_UPLOAD] = up[0];
+					}
+					
+					if ( down != null ){
+	
+						result[LongTermStats.ST_DATA_DOWNLOAD] = down[0];
+	
+					}
 				}
-				if ( down != null ){
-
-					result[LongTermStats.ST_DATA_DOWNLOAD] = down[0];
-
-				}
-
+				
 				return( result );
 			}
 		}
@@ -6424,9 +6493,15 @@ SpeedLimitHandler
 				
 				int actions = COConfigurationManager.getIntParameter( "speed.limit.handler.ipset_n." + tag_id + ".eos", -1 );
 				
-				if ( actions == TagFeatureExecOnAssign.ACTION_DESTROY ){
+				if ( actions != -1 ){
 					
-					super.setActionEnabled( actions, true );
+					for ( int action: new int[]{TagFeatureExecOnAssign.ACTION_DESTROY, TagFeatureExecOnAssign.ACTION_BAN }){
+						
+						if (( actions & action ) != 0 ){
+							
+							super.setActionEnabled( action, true );
+						}
+					}
 				}
 				
 				int[] colour = COConfigurationManager.getRGBParameter( "speed.limit.handler.ipset_n." + getTagID() + ".color" );
@@ -6448,7 +6523,7 @@ SpeedLimitHandler
 			public int
 			getSupportedActions()
 			{
-				return( TagFeatureExecOnAssign.ACTION_DESTROY );
+				return( TagFeatureExecOnAssign.ACTION_DESTROY | TagFeatureExecOnAssign.ACTION_BAN );
 			}
 
 			@Override
@@ -6459,9 +6534,36 @@ SpeedLimitHandler
 			{
 				super.setActionEnabled( action, enabled );
 				
-				if ( action == TagFeatureExecOnAssign.ACTION_DESTROY  ){
+				if ( action == TagFeatureExecOnAssign.ACTION_DESTROY || action == TagFeatureExecOnAssign.ACTION_BAN ){
 				
-					COConfigurationManager.setParameter( "speed.limit.handler.ipset_n." + getTagID() + ".eos", enabled?TagFeatureExecOnAssign.ACTION_DESTROY:-1);
+					int tag_id = getTagID();
+					
+					int actions = COConfigurationManager.getIntParameter( "speed.limit.handler.ipset_n." + tag_id + ".eos", -1 );
+					
+					if ( enabled ){
+						
+						if ( actions == -1 ){
+							
+							actions = action;
+							
+						}else{
+							
+							actions |= action;
+						}
+					}else{
+						
+						if ( actions != -1 ){
+					
+							actions &= ~action;
+						}
+						
+						if ( actions == 0 ){
+							
+							actions = -1;	// bad default, keep it I guess
+						}
+					}
+					
+					COConfigurationManager.setParameter( "speed.limit.handler.ipset_n." + tag_id + ".eos", actions );
 				}
 			}
 			
@@ -6472,6 +6574,195 @@ SpeedLimitHandler
 				super.setColor(rgb);
 				
 				COConfigurationManager.setRGBParameter( "speed.limit.handler.ipset_n." + getTagID() + ".color", rgb, null );
+			}
+			
+			@Override
+			public boolean 
+			matches(
+				Download				download_maybe_null,
+				InetSocketAddress		address )
+			{
+				long[][]	ranges	= getRanges();
+				Set<String>	ccs		= getCountryCodes();
+				Set<String> nets	= getNetworks();
+
+				boolean has_ccs		= false;
+				boolean has_nets	= false;
+				
+				if ( ccs.size() > 0 ){
+
+					has_ccs = true;
+				}
+
+				if ( nets.size() > 0 ){
+
+					has_nets = true;
+				}
+
+				boolean is_inverse = isInverse();
+
+				Set<String>	category_or_tags = null;
+				
+				if ( getCategoriesOrTags() != null ){
+
+					if ( download_maybe_null == null ){
+						
+							// can't test in the absence of a download 
+						
+						return( is_inverse );
+					}
+					
+					category_or_tags = new HashSet<>();
+
+					String cat = download_maybe_null.getAttribute( category_attribute );
+
+					if ( cat != null && cat.length() > 0 ){
+
+						category_or_tags.add( cat );
+					}
+
+					TagManager tm = TagManagerFactory.getTagManager();
+					
+					List<Tag> tags = tm.getTagsForTaggable( TagType.TT_DOWNLOAD_MANUAL, PluginCoreUtils.unwrap( download_maybe_null ));
+
+					for ( Tag t: tags ){
+
+						category_or_tags.add( t.getTagName( true ));
+					}
+				}
+
+				String net = AENetworkClassifier.categoriseAddress( address );
+				
+				long	l_address = 0;
+
+					// TODO ipv6 support?
+				
+				if ( net == AENetworkClassifier.AT_PUBLIC &&  address.getAddress() instanceof Inet4Address ){
+
+					byte[] bytes = address.getAddress().getAddress();
+
+					if ( bytes != null ){
+
+						l_address = ((long)((bytes[0]<<24)&0xff000000 | (bytes[1] << 16)&0x00ff0000 | (bytes[2] << 8)&0x0000ff00 | bytes[3]&0x000000ff))&0xffffffffL;
+					}
+				}
+
+				if ( l_address != 0 ){
+
+					if ( ranges.length > 0 ){
+
+						Set<String> set_cats_or_tags = getCategoriesOrTags();
+
+						if ( set_cats_or_tags == null || new HashSet<>(set_cats_or_tags).removeAll( category_or_tags )){
+
+							boolean	hit = false;
+
+							for ( long[] range: ranges ){
+
+								if ( l_address >= range[0] && l_address <= range[1] ){
+
+									hit	= true;
+
+									if ( is_inverse ){
+
+										return( false );
+									}
+
+									break;
+								}
+							}
+
+							if ( !is_inverse && !hit ){
+
+								return( false );
+							}
+						}
+					}
+				}
+
+				String	peer_cc 	= null;
+				String 	peer_net	= null;
+
+				if ( has_ccs ){
+
+					String[] details = PeerUtils.getCountryDetails( address );
+
+					if ( details != null && details.length > 0 ){
+
+						peer_cc = details[0];
+						
+					}else{
+						
+						peer_cc = "??";
+					}
+				}
+
+				if ( has_nets ){
+
+					peer_net = net;
+				}
+							
+				if ( peer_cc != null && has_ccs ){
+
+					Set<String> set_cats_or_tags = getCategoriesOrTags();
+
+					if ( set_cats_or_tags == null || new HashSet<>(set_cats_or_tags).removeAll( category_or_tags )){
+
+						boolean	hit = ccs.contains( peer_cc );
+
+						if ( hit == is_inverse ){
+
+							return( false );
+						}
+					}
+				}
+
+				if ( peer_net != null && has_nets ){
+
+					String	pub_peer_net 	= null;
+					String	pub_lan			= null;
+
+					if ( peer_net == AENetworkClassifier.AT_PUBLIC ){
+
+						pub_peer_net = address.getAddress() instanceof Inet4Address?NET_IPV4:NET_IPV6;
+
+						if ( AddressUtils.isLANLocalAddress(address, true ) == AddressUtils.LAN_LOCAL_YES ){
+
+							pub_lan = NET_LAN;
+
+						}else{
+
+							pub_lan = NET_WAN;
+						}
+					}					
+
+					Set<String> set_cats_or_tags = getCategoriesOrTags();
+
+					if ( set_cats_or_tags == null || new HashSet<>(set_cats_or_tags).removeAll( category_or_tags )){
+
+						boolean	hit = nets.contains( peer_net );
+
+						if ( !hit ){
+
+							if ( pub_peer_net != null ){
+
+								hit = nets.contains( pub_peer_net );
+							}
+
+							if ( !hit && pub_lan != null ){
+
+								hit = nets.contains( pub_lan );
+							}
+						}
+
+						if ( hit == is_inverse ){
+
+							return( false );
+						}
+					}
+				}
+				
+				return( true );
 			}
 			
 			private void
@@ -6582,13 +6873,24 @@ SpeedLimitHandler
 				
 				if ( to_delete != null ){
 					
+					boolean do_ban = isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN );
+					
 					for ( PEPeer peer: to_delete ){
 						
-						PEPeerManager pm = peer.getManager();
+						PEPeerManager peer_manager = peer.getManager();
 						
-						if ( pm != null ){
+						if ( peer_manager != null ){
 						
-							pm.removePeer( peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
+							if ( do_ban ){
+								
+								ip_filter.ban( peer.getIp(), MessageText.getString( "tag.type.ipset" ) + ": " + getTagName( true ), false );
+								
+								peer_manager.removePeer( peer, "PeerSet ban action", Transport.CR_IP_BLOCKED );
+								
+							}else{
+							
+								peer_manager.removePeer( peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
+							}
 						}
 					}
 				}
@@ -6773,7 +7075,7 @@ SpeedLimitHandler
 				
 				if ( result ){
 					
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY )){
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY ) || isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN )){
 
 						return( 3 );
 					}
@@ -6830,7 +7132,7 @@ SpeedLimitHandler
 				
 				if ( result ){
 					
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY )){
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY ) || isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN )){
 
 						return( 3 );
 					}
@@ -6898,7 +7200,7 @@ SpeedLimitHandler
 				
 				if ( result ){
 					
-					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY )){
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY ) || isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN )){
 
 						return( 3 );
 					}
@@ -6914,11 +7216,23 @@ SpeedLimitHandler
 			{
 				PEPeer peer = PluginCoreUtils.unwrap( _peer );
 
-				if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY ) && !deferEOS()){
+				if ( !deferEOS()){
+					
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN )){
+					
+						ip_filter.ban( peer.getIp(), MessageText.getString( "tag.type.ipset" ) + ": " + getTagName( true ), false );
+						
+						peer_manager.removePeer( _peer, "PeerSet ban action", Transport.CR_IP_BLOCKED );
+						
+						return;
+					}
+					
+					if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_DESTROY )){
 
-					peer_manager.removePeer( _peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
-
-					return;
+						peer_manager.removePeer( _peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
+						
+						return;
+					}
 				}
 
 				synchronized( this ){
@@ -6944,7 +7258,16 @@ SpeedLimitHandler
 							
 								// immediate remove
 							
-							peer_manager.removePeer( _peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
+							if ( isActionEnabled( TagFeatureExecOnAssign.ACTION_BAN )){
+								
+								ip_filter.ban( peer.getIp(), MessageText.getString( "tag.type.ipset" ) + ": " + getTagName( true ), false );
+								
+								peer_manager.removePeer( _peer, "PeerSet ban action", Transport.CR_IP_BLOCKED );
+								
+							}else{
+								
+								peer_manager.removePeer( _peer, "PeerSet removal action", Transport.CR_IP_BLOCKED );
+							}
 							
 							return;
 							

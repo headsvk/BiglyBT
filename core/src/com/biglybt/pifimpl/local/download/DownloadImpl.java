@@ -377,6 +377,17 @@ DownloadImpl
 		}
 	}
 
+	
+	@Override
+	public void setStartReason(String reason) {
+		setUserData( UD_KEY_START_REASON, reason );
+	}
+
+	@Override
+	public String getStartReason() {
+		return((String)getUserData( UD_KEY_START_REASON ));
+	}
+	
 	@Override
 	public void setStopReason(String reason) {
 		setUserData( UD_KEY_STOP_REASON, reason );
@@ -387,6 +398,16 @@ DownloadImpl
 		return((String)getUserData( UD_KEY_STOP_REASON ));
 	}
 
+	@Override
+	public void setQueueReason(String reason) {
+		setUserData( UD_KEY_QUEUE_REASON, reason );
+	}
+
+	@Override
+	public String getQueueReason() {
+		return((String)getUserData( UD_KEY_QUEUE_REASON ));
+	}
+	
 	@Override
 	public void
 	stopAndQueue()
@@ -1001,7 +1022,7 @@ DownloadImpl
 
 	@Override
 	public void
-	filePriorityChanged( DownloadManager download, com.biglybt.core.disk.DiskManagerFileInfo file )
+	filePriorityChanged( DownloadManager download, List<com.biglybt.core.disk.DiskManagerFileInfo> files )
 	{
 	}
 
@@ -2480,7 +2501,7 @@ DownloadImpl
 		}
 		this.setForceStart(false);
 
-		int state = this.getState();
+		int state = download_manager.getState();
 		if (state == DownloadManager.STATE_STOPPED ||	state == DownloadManager.STATE_QUEUED) {
 			download_manager.setStateWaiting();
 		}

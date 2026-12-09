@@ -19,6 +19,7 @@
 package com.biglybt.ui.swt.views.tableitems.files;
 
 import com.biglybt.core.disk.DiskManagerFileInfo;
+import com.biglybt.core.util.StringInterner.StringSupplierGenerated;
 import com.biglybt.pif.ui.tables.*;
 import com.biglybt.ui.swt.views.table.CoreTableColumnSWT;
 
@@ -32,8 +33,8 @@ public class FirstPieceItem
        implements TableCellRefreshListener
 {
   /** Default Constructor */
-  public FirstPieceItem() {
-    super("firstpiece", ALIGN_TRAIL, POSITION_LAST, 75, TableManager.TABLE_TORRENT_FILES);
+  public FirstPieceItem(String TableID) {
+    super("firstpiece", ALIGN_TRAIL, POSITION_LAST, 75, TableID);
 	  setDefaultSortAscending(true);
   }
 
@@ -50,8 +51,8 @@ public class FirstPieceItem
     DiskManagerFileInfo fileInfo = (DiskManagerFileInfo)cell.getDataSource();
     long sort_value;
 
-    if ( fileInfo == null ){
-    	sort_value = 0;
+    if ( fileInfo == null || fileInfo.isMetadataDownload()){
+    	sort_value = -1;
     }else{
     	sort_value = fileInfo.getFirstPieceNumber();
 
@@ -77,6 +78,12 @@ public class FirstPieceItem
 
 		// < 0 -> unknown skeleton value
 
-    cell.setText( sort_value<0 || fileInfo == null?"":(""+fileInfo.getFirstPieceNumber()));
+    if ( sort_value<0 || fileInfo == null ){
+    	cell.setText( "" );
+    }else{
+    	cell.setText(
+    		new StringSupplierGenerated(
+    			()->String.valueOf(fileInfo.getFirstPieceNumber())));	
+    }
   }
 }

@@ -224,7 +224,7 @@ AddressUtils
 		try{
 			InetAddress ad = InetAddress.getByName( address );
 
-			if ( isLANLocalAddress( address ) != LAN_LOCAL_NO ){
+			if ( isLANLocalAddress( address, true ) != LAN_LOCAL_NO ){
 
 				ClientInstanceManager im = getInstanceManager();
 
@@ -268,6 +268,14 @@ AddressUtils
 	isLANLocalAddress(
 		InetSocketAddress	socket_address )
 	{
+		return( isLANLocalAddress( socket_address, false ));
+	}
+	
+	public static byte
+	isLANLocalAddress(
+		InetSocketAddress	socket_address,
+		boolean				ignore_peer_sets )
+	{
 		ClientInstanceManager im = getInstanceManager();
 
 		if ( im == null || !im.isInitialized()){
@@ -275,23 +283,31 @@ AddressUtils
 			return( LAN_LOCAL_MAYBE );
 		}
 
-		return( im.isLANAddress( socket_address )? LAN_LOCAL_YES:LAN_LOCAL_NO);
+		return( im.isLANAddress( socket_address, ignore_peer_sets )? LAN_LOCAL_YES:LAN_LOCAL_NO);
 	}
 
 	public static byte
 	isLANLocalAddress(
 		String address )
 	{
+		return( isLANLocalAddress( address, false ));
+	}
+	
+	public static byte
+	isLANLocalAddress(
+		String 		address,
+		boolean		ignore_peer_sets )
+	{
 		byte is_lan_local = LAN_LOCAL_MAYBE;
 
 		try{
 			if ( AENetworkClassifier.categoriseAddress( address ) == AENetworkClassifier.AT_PUBLIC ){
 			
-				is_lan_local = isLANLocalAddress( new InetSocketAddress( HostNameToIPResolver.syncResolve( address ), 0 ));
+				is_lan_local = isLANLocalAddress( new InetSocketAddress( HostNameToIPResolver.syncResolve( address ), 0 ), ignore_peer_sets );
 				
 			}else{
 				
-				is_lan_local = isLANLocalAddress( InetSocketAddress.createUnresolved( address, 0 ));
+				is_lan_local = isLANLocalAddress( InetSocketAddress.createUnresolved( address, 0 ), ignore_peer_sets );
 			}
 		}catch( UnknownHostException e ){
 
@@ -507,12 +523,17 @@ AddressUtils
 	isGlobalAddressV6(
 		InetAddress addr )
 	{
+		if ( addr == null ){
+			
+			return( false );
+		}
+
+		byte[] bytes = addr.getAddress();
+
 		List<Object[]> extra = extra_ipv6_globals;
 		
-		if ( extra != null && addr != null ){
+		if ( extra != null ){
 		
-			byte[] bytes = addr.getAddress();
-
 			for ( Object[] e: extra ){
 				
 				byte[]	prefix	= (byte[])e[0];
@@ -531,6 +552,7 @@ AddressUtils
 				!addr.isLoopbackAddress() && 
 				!addr.isMulticastAddress() && 
 				!addr.isSiteLocalAddress() && 
+				((bytes[0]&0xfe) != 0xfc ) && 	// ULA - fc0::/7
 				!((Inet6Address)addr).isIPv4CompatibleAddress();
 	}
 
@@ -700,6 +722,20 @@ AddressUtils
 	
 	public static String
 	getHostAddressForURL(
+		InetAddress	address )
+	{
+		if ( address instanceof Inet6Address ){
+
+			return( "[" + ( address.isLoopbackAddress()?"::1":getHostAddressWithoutScopeID(address)) + "]" );
+
+		}else{
+
+			return( address.getHostAddress());
+		}
+	}
+	
+	public static String
+	getHostAddressForURL(
 		InetSocketAddress	address )
 	{
 		if ( address.isUnresolved()){
@@ -708,16 +744,25 @@ AddressUtils
 
 		}else{
 			
-			InetAddress a = address.getAddress();
+			return( getHostAddressForURL( address.getAddress()));
+		}
+	}
+	
+	public static String
+	getHostAddressWithoutScopeID(
+		InetAddress	address )
+	{
+		String str = address.getHostAddress();
+		
+		int pos = str.indexOf( '%' );
+		
+		if ( pos == -1 ){
 			
-			if ( a instanceof Inet6Address ){
-
-				return( "[" + ( a.isLoopbackAddress()?"::1":a.getHostAddress()) + "]" );
-				
-			}else{
-				
-				return( a.getHostAddress());
-			}
+			return( str );
+			
+		}else{
+			
+			return( str.substring(0, pos ));
 		}
 	}
 	
@@ -773,7 +818,11 @@ AddressUtils
 			if ( address.endsWith( ".i2p" )){
 
 				to_decode = address.substring( 0, address.length() - 4 );
+				
+			}else if ( address.endsWith( ".i2p.alt" )){
 
+				to_decode = address.substring( 0, address.length() - 8 );
+				
 			}else if ( address.indexOf( '.' ) == -1 ){
 
 				to_decode = address;
@@ -884,7 +933,6 @@ AddressUtils
 		return( true );
 	}
 	
-
 	public static String 
 	getShortForm(
 		Inet6Address	a )

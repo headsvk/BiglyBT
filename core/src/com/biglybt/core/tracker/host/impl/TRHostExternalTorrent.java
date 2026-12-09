@@ -158,13 +158,6 @@ TRHostExternalTorrent
 
 	@Override
 	public boolean
-	isCreated()
-	{
-		return( false );
-	}
-
-	@Override
-	public boolean
 	isDecentralised()
 	{
 		return( TorrentUtils.isDecentralised( getAnnounceURL()));
@@ -213,29 +206,6 @@ TRHostExternalTorrent
                	setAnnounceURLSets(
                		TOTorrentAnnounceURLSet[]	sets )
 				{
-				}
-
-               	@Override
-                public TOTorrentAnnounceURLSet
-               	createAnnounceURLSet(
-               		URL[]	urls )
-				{
-					return( new TOTorrentAnnounceURLSet()
-							{
-								@Override
-								public URL[]
-						       	getAnnounceURLs()
-								{
-									return( new URL[0]);
-								}
-
-						       	@Override
-						        public void
-						       	setAnnounceURLs(
-						       		URL[]		urls )
-								{
-								}
-							});
 				}
 			});
 	}

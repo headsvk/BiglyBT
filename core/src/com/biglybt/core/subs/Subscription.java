@@ -127,7 +127,7 @@ Subscription
 		List<Subscription>	subs );
 	
 	public long
-	getNewestResultTime();
+	getNewestUnreadResultTime();
 	
 	public long
 	getNextUpdateTime();
@@ -269,6 +269,9 @@ Subscription
 	public void
 	remove();
 
+	public boolean
+	isRemoved();
+	
 	public SubscriptionManager
 	getManager();
 

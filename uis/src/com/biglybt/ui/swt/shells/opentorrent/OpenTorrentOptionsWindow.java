@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StackLayout;
 import org.eclipse.swt.events.*;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
@@ -249,6 +250,136 @@ public class OpenTorrentOptionsWindow
 		}
 	}
 
+	private static void
+	setupTableTorrents()
+	{
+		TableColumnManager tcm = TableColumnManager.getInstance();
+
+		if (tcm.getDefaultColumnNames(TABLEID_TORRENTS) == null) {
+
+			tcm.registerColumn(OpenTorrentInstance.class,
+					TableColumnOTOT_Position.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOT_Position(column);
+						}
+					});
+
+			tcm.registerColumn(OpenTorrentInstance.class,
+					TableColumnOTOT_Name.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOT_Name(column);
+						}
+					});
+
+			tcm.registerColumn(OpenTorrentInstance.class,
+					TableColumnOTOT_Size.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOT_Size(column);
+						}
+					});
+			
+			tcm.registerColumn(OpenTorrentInstance.class,
+					TableColumnOTOT_SaveLocation.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOT_SaveLocation(column);
+						}
+					});
+
+			tcm.setDefaultColumnNames(TABLEID_TORRENTS, new String[] {
+
+				TableColumnOTOT_Position.COLUMN_ID,
+				TableColumnOTOT_Name.COLUMN_ID,
+				TableColumnOTOT_Size.COLUMN_ID,
+				TableColumnOTOT_SaveLocation.COLUMN_ID,
+			});
+
+			tcm.setDefaultSortColumnName(TABLEID_TORRENTS, TableColumnOTOT_Position.COLUMN_ID);
+		}
+	}
+	
+	private static void
+	setupTableFiles()
+	{
+		TableColumnManager tcm = TableColumnManager.getInstance();
+		if (tcm.getDefaultColumnNames(TABLEID_FILES) == null) {
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Position.COLUMN_ID,
+					new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Position(column);
+						}
+					});
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Download.COLUMN_ID,
+					new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Download(column);
+						}
+					});
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Name.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Name(column);
+						}
+					});
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Size.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Size(column);
+						}
+					});
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Path.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Path(column);
+						}
+					});
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Ext.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Ext(column);
+						}
+					});
+
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_Priority.COLUMN_ID, new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_Priority(column);
+						}
+					});
+
+			tcm.registerColumn(TorrentOpenFileOptions.class,
+					TableColumnOTOF_PositionPlus1.COLUMN_ID,
+					new TableColumnCreationListener() {
+						@Override
+						public void tableColumnCreated(TableColumn column) {
+							new TableColumnOTOF_PositionPlus1(column);
+						}
+					});
+			
+			tcm.setDefaultColumnNames(TABLEID_FILES, new String[] {
+				TableColumnOTOF_Position.COLUMN_ID,
+				TableColumnOTOF_Download.COLUMN_ID,
+				TableColumnOTOF_Name.COLUMN_ID,
+				TableColumnOTOF_Size.COLUMN_ID,
+				TableColumnOTOF_Path.COLUMN_ID,
+				TableColumnOTOF_Priority.COLUMN_ID
+			});
+			tcm.setDefaultSortColumnName(TABLEID_FILES, TableColumnOTOF_Position.COLUMN_ID);
+		}
+	}
+	
 	private static final String CONFIG_FILE = "oto.config";
 	
 	private static volatile boolean initialised;
@@ -302,11 +433,21 @@ public class OpenTorrentOptionsWindow
 		new FrequencyLimitedDispatcher(	AERunnable.create(()->{saveActiveWindows();}), 10*1000 );
 	
 	private static void
-	activeWindowsChanged()
+	activeWindowsChanged(
+		boolean		delay )
 	{
 		if ( initialised ){
 			
-			dispatcher.dispatch(()->{ freq_disp.dispatch();	});
+			AERunnable run  = AERunnable.create(()->{ dispatcher.dispatch(()->{ freq_disp.dispatch();	});});
+			
+			if ( delay ){
+				
+				new DelayedEvent( "oto:save", 10*1000, run );
+				
+			}else{
+				
+				run.runSupport();
+			}
 		}
 	}
 	
@@ -357,6 +498,31 @@ public class OpenTorrentOptionsWindow
 		}
 	}
 
+	public static List<TorrentOpenOptions>
+	getActiveTorrentOptions()
+	{
+		List<TorrentOpenOptions> result = new ArrayList<>();
+		 
+		synchronized( active_windows ){
+			
+			List<Map<String,Object>>	oto_list = new ArrayList<>();
+			
+			for ( OpenTorrentOptionsWindow w: active_windows.values()){
+			
+				List<OpenTorrentInstance> instances = w.getInstances();
+				
+				for ( OpenTorrentInstance instance: instances ){
+					
+					TorrentOpenOptions opts = instance.getOptions();
+					
+					result.add( opts );
+				}
+			}
+		}
+		
+		return( result );
+	}
+	
 	private final int window_id = window_id_next.incrementAndGet();
 	
 	private SkinnedDialog 			dlg;
@@ -380,15 +546,16 @@ public class OpenTorrentOptionsWindow
 
 	private OpenTorrentInstanceListener	optionListener;
 
-	private List<OpenTorrentInstance>	open_instances 		= new ArrayList<>();
+	private CopyOnWriteList<OpenTorrentInstance>	open_instances 		= new CopyOnWriteList<>();
+	
 	private List<OpenTorrentInstance>	selected_instances 	= new ArrayList<>();
 
 	private OpenTorrentInstance			multi_selection_instance;
 
-	protected Map<String,DiscoveredTag> listDiscoveredTags = new TreeMap<>();
-
 	AsyncDispatcher spaceUpdateDispatcher = new AsyncDispatcher();
 
+	private List<Object[]> paramListeners = new ArrayList<>();
+	
 	public static void
 	addTorrent(
 		TorrentOpenOptions torrentOptions )
@@ -447,7 +614,9 @@ public class OpenTorrentOptionsWindow
 					SimpleTimer.addEvent(
 						"awc", SystemTime.getOffsetTime( 1000 ),
 						(ev)->{
-							addTorrentSupport( torrentOptions, attempt_count+1 );
+							Utils.execSWTThread(()->{
+								addTorrentSupport( torrentOptions, attempt_count+1 );
+							});
 						});
 					
 					return;
@@ -540,6 +709,18 @@ public class OpenTorrentOptionsWindow
 
 			}
 
+			if ( active_windows.size() >= 64 ){
+				
+					// if we have too many then we run out of handles as each instance uses a bunch even
+					// though not visible in a non-separate dialog case...
+				
+				Debug.out( "Too many open-torrent windows, ignoring " + torrentOptions.getDisplayName());
+				
+				torrentOptions.cancel();
+				
+				return;
+			}
+			
 			TorrentManagerImpl t_man = TorrentManagerImpl.getSingleton();
 
 			if ( !separate_dialogs ){
@@ -554,7 +735,19 @@ public class OpenTorrentOptionsWindow
 
 					reuse_window.swt_addTorrent( hw, torrentOptions );
 
-					activeWindowsChanged();
+					Shell reuse_shell = reuse_window.getShell();
+					
+					if ( 	reuse_shell != null && 
+							( reuse_shell.getStyle() | SWT.MIN ) != 0 && 
+							!reuse_shell.getMinimized()){
+						
+							// existing dialog may be behind main window, bring 
+							// to front to make obvious to user
+						
+						reuse_shell.moveAbove( null );
+					}
+					
+					activeWindowsChanged( true );
 					
 					return;
 				}
@@ -568,12 +761,59 @@ public class OpenTorrentOptionsWindow
 
 			new_window.swt_addTorrent( hw, torrentOptions );
 			
-			activeWindowsChanged();
+			activeWindowsChanged( true);
 			
 			return;
 		}
 	}
 
+	private static void
+	rcmSearch(
+		HashWrapper			hash,
+		String[]			nets )
+	{
+		try{
+			RelatedContentManager rcm = RelatedContentManager.getSingleton();
+	
+			rcm.lookupAttributes(
+				hash.getBytes(),
+				nets,
+				new RelatedAttributeLookupListener(){
+	
+					@Override
+					public void lookupStart() {
+					}
+	
+					@Override
+					public void tagFound(String tag, String network) {
+	
+						OpenTorrentOptionsWindow window;
+						
+						synchronized( active_windows ){
+							
+							window = active_windows.get( hash );
+						}
+						
+						if ( window != null ){
+								
+							window.rcmTagFound( hash, tag, nets );
+						}
+					}
+	
+					@Override
+					public void lookupComplete() {
+					}
+	
+					@Override
+					public void lookupFailed(ContentException error) {
+					}
+				});
+		}catch( Throwable e ){
+			
+			//Debug.out( e );
+		}
+	}
+	
 	private
 	OpenTorrentOptionsWindow()
 	{
@@ -602,9 +842,23 @@ public class OpenTorrentOptionsWindow
 		try{
 			if ( dlg == null ){
 
-				dlg = new SkinnedDialog("skin3_dlg_opentorrent_options", "shell",
-						SWT.RESIZE | SWT.MAX | SWT.DIALOG_TRIM);
+				boolean	separate_dialogs	= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP );
+				boolean	ontop				= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_ONTOP );
 
+					// if we only have one dialog then we can make it independent and 
+					// minimizable - user requested feature
+				
+				if ( separate_dialogs || ontop ){
+					
+					dlg = new SkinnedDialog("skin3_dlg_opentorrent_options", "shell",
+							SWT.RESIZE | SWT.MAX | SWT.MIN | SWT.DIALOG_TRIM);
+
+				}else{
+					
+					dlg = new SkinnedDialog("skin3_dlg_opentorrent_options", "shell", null,
+							SWT.RESIZE | SWT.MAX | SWT.MIN | SWT.DIALOG_TRIM );
+				}
+				
 				final SWTSkin skin_outter = dlg.getSkin();
 
 				SWTSkinObject so;
@@ -659,20 +913,22 @@ public class OpenTorrentOptionsWindow
 						COConfigurationManager.setParameter( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP, checked );
 					});
 					
-					COConfigurationManager.addParameterListener(
-						ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP,
-							new ParameterListener(){
-								public void 
-								parameterChanged(
-									String name)
-								{
-									if ( opt_sep_dialog.isDisposed()){
-										COConfigurationManager.removeParameterListener( name, this );
-									}else{
-										opt_sep_dialog.setChecked( COConfigurationManager.getBooleanParameter( name ));
-									}
-								}
-							});
+					ParameterListener listener = new ParameterListener(){
+						public void 
+						parameterChanged(
+							String name)
+						{
+							if ( opt_sep_dialog.isDisposed()){
+								COConfigurationManager.removeParameterListener( name, this );
+							}else{
+								opt_sep_dialog.setChecked( COConfigurationManager.getBooleanParameter( name ));
+							}
+						}
+					};
+					
+					COConfigurationManager.addParameterListener( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP, listener );
+	
+					paramListeners.add( new Object[]{ ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP, listener });
 				}
 				
 				SWTSkinObject soButtonArea = skin_outter.getSkinObject("button-area");
@@ -788,8 +1044,10 @@ public class OpenTorrentOptionsWindow
 				torrents_info_label = new Label( info_area, SWT.NULL );
 				torrents_info_label.setLayoutData(new GridData( GridData.FILL_HORIZONTAL ));
 
-				sash_object.setVisible( false );
-				sash_object.setAboveVisible( false );
+				boolean always_show_sidebar = COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_UI_ADDTORRENT_OPENOPTIONS_ALWAYS_SIDEBAR ) && !separate_dialogs;
+				
+				sash_object.setVisible( always_show_sidebar );
+				sash_object.setAboveVisible( always_show_sidebar );
 
 				so = skin_outter.getSkinObject("expand-area");
 
@@ -811,6 +1069,8 @@ public class OpenTorrentOptionsWindow
 
 				selected_instances.add( instance );
 
+				setSelectedRows();
+				
 				UIUpdaterSWT.getInstance().addUpdater(this);
 
 				setupShowAgainOptions(skin_outter);
@@ -823,8 +1083,6 @@ public class OpenTorrentOptionsWindow
 				
 				Runnable doOpen = ()->{
 					
-					boolean	separate_dialogs = COConfigurationManager.getBooleanParameter( ConfigurationDefaults.CFG_TORRENTADD_OPENOPTIONS_SEP );
-
 					OpenTorrentOptionsWindow moveBelow = null;
 					
 					if ( separate_dialogs ){
@@ -965,7 +1223,7 @@ public class OpenTorrentOptionsWindow
 								}
 							}
 							
-							activeWindowsChanged();
+							activeWindowsChanged( false );
 						}
 					}
 				});
@@ -989,36 +1247,8 @@ public class OpenTorrentOptionsWindow
 					sash_object.setVisible( true );
 
 					sash_object.setAboveVisible( true );
-
-					Utils.execSWTThreadLater(
-						0,
-						new Runnable()
-						{
-							@Override
-							public void
-							run()
-							{
-								tvTorrents.processDataSourceQueueSync();
-
-								List<TableRowCore> rows = new ArrayList<>();
-
-								for ( OpenTorrentInstance instance: selected_instances ){
-
-									TableRowCore row = tvTorrents.getRow( instance );
-
-									if ( row != null ){
-
-										rows.add( row );
-									}
-								}
-
-								if ( rows.size() > 0 ){
-
-									tvTorrents.setSelectedRows( rows.toArray( new TableRowCore[ rows.size() ]));
-								}
-							}
-						});
-
+					
+					setSelectedRows();
 				}
 			}
 
@@ -1035,8 +1265,56 @@ public class OpenTorrentOptionsWindow
 				t_man.optionsRemoved( torrentOptions );
 			}
 			
-			activeWindowsChanged();
+			activeWindowsChanged( false );
 		}
+	}
+	
+	private void
+	rcmTagFound(
+		HashWrapper		hash,
+		String			tag,
+		String[]		nets )
+	{
+		for ( OpenTorrentInstance inst: open_instances ){
+			
+			if ( inst.getHash().equals( hash )){
+		
+				inst.rcmTagFound( tag, nets );
+			}
+		}
+	}
+	
+	private void
+	setSelectedRows()
+	{
+		Utils.execSWTThreadLater(
+				0,
+				new Runnable()
+				{
+					@Override
+					public void
+					run()
+					{
+						tvTorrents.processDataSourceQueueSync();
+
+						List<TableRowCore> rows = new ArrayList<>();
+
+						for ( OpenTorrentInstance instance: selected_instances ){
+
+							TableRowCore row = tvTorrents.getRow( instance );
+
+							if ( row != null ){
+
+								rows.add( row );
+							}
+						}
+
+						if ( rows.size() > 0 ){
+
+							tvTorrents.setSelectedRows( rows.toArray( new TableRowCore[ rows.size() ]));
+						}
+					}
+				});
 	}
 	
 	private boolean
@@ -1054,7 +1332,7 @@ public class OpenTorrentOptionsWindow
 	private List<OpenTorrentInstance>
 	getInstances()
 	{
-		return( new ArrayList<>( open_instances));
+		return( new ArrayList<>( open_instances.getList()));
 	}
 
 	private OpenTorrentInstance
@@ -1075,7 +1353,7 @@ public class OpenTorrentOptionsWindow
 	private void
 	cancelPressed()
 	{
-		for ( final OpenTorrentInstance instance: new ArrayList<>( open_instances )){
+		for ( OpenTorrentInstance instance: open_instances ){
 			
 			instance.cancelPressed();
 		}
@@ -1096,7 +1374,7 @@ public class OpenTorrentOptionsWindow
 
 		AsyncDispatcher dispatcher = new AsyncDispatcher();
 
-		for ( final OpenTorrentInstance instance: new ArrayList<>( open_instances )){
+		for ( OpenTorrentInstance instance: open_instances ){
 
 			String dataDir = instance.cmbDataDir.getText();
 
@@ -1344,53 +1622,7 @@ public class OpenTorrentOptionsWindow
 		gd = new GridData( GridData.FILL_HORIZONTAL );
 		label.setLayoutData(gd);
 
-
-		TableColumnManager tcm = TableColumnManager.getInstance();
-
-		if (tcm.getDefaultColumnNames(TABLEID_TORRENTS) == null) {
-
-			tcm.registerColumn(OpenTorrentInstance.class,
-					TableColumnOTOT_Position.COLUMN_ID, new TableColumnCreationListener() {
-						@Override
-						public void tableColumnCreated(TableColumn column) {
-							new TableColumnOTOT_Position(column);
-						}
-					});
-
-			tcm.registerColumn(OpenTorrentInstance.class,
-					TableColumnOTOT_Name.COLUMN_ID, new TableColumnCreationListener() {
-						@Override
-						public void tableColumnCreated(TableColumn column) {
-							new TableColumnOTOT_Name(column);
-						}
-					});
-
-			tcm.registerColumn(OpenTorrentInstance.class,
-					TableColumnOTOT_Size.COLUMN_ID, new TableColumnCreationListener() {
-						@Override
-						public void tableColumnCreated(TableColumn column) {
-							new TableColumnOTOT_Size(column);
-						}
-					});
-			
-			tcm.registerColumn(OpenTorrentInstance.class,
-					TableColumnOTOT_SaveLocation.COLUMN_ID, new TableColumnCreationListener() {
-						@Override
-						public void tableColumnCreated(TableColumn column) {
-							new TableColumnOTOT_SaveLocation(column);
-						}
-					});
-
-			tcm.setDefaultColumnNames(TABLEID_TORRENTS, new String[] {
-
-				TableColumnOTOT_Position.COLUMN_ID,
-				TableColumnOTOT_Name.COLUMN_ID,
-				TableColumnOTOT_Size.COLUMN_ID,
-				TableColumnOTOT_SaveLocation.COLUMN_ID,
-			});
-
-			tcm.setDefaultSortColumnName(TABLEID_TORRENTS, TableColumnOTOT_Position.COLUMN_ID);
-		}
+		setupTableTorrents();
 
 		tvTorrents = TableViewFactory.createTableViewSWT(OpenTorrentInstance.class,
 				TABLEID_TORRENTS, TABLEID_TORRENTS, null, "#", SWT.BORDER
@@ -1616,15 +1848,27 @@ public class OpenTorrentOptionsWindow
 	{
 		open_instances.add( instance );
 
-		updateDialogTitle();
-
-		instance.initialize();
-
-		tvTorrents.addDataSources( new OpenTorrentInstance[]{ instance });
-
-		updateInstanceInfo();
-
-		swt_updateTVTorrentButtons();
+		try{
+			updateDialogTitle();
+	
+			instance.initialize();
+	
+			tvTorrents.addDataSources( new OpenTorrentInstance[]{ instance });
+	
+			tvTorrents.processDataSourceQueueSync();
+			
+			tvTorrents.refreshTable( false );
+			
+			updateInstanceInfo();
+	
+			swt_updateTVTorrentButtons();
+			
+		}catch( Throwable e ){
+			
+			Debug.out( e );
+			
+			removeInstance( instance, true );
+		}
 	}
 
 	private void
@@ -1769,62 +2013,78 @@ public class OpenTorrentOptionsWindow
 			t_man.optionsRemoved( instance.getOptions());
 		}
 		
-		activeWindowsChanged();
+		activeWindowsChanged( false );
 
 		int index = open_instances.indexOf( instance );
 
 		open_instances.remove( instance );
 
-		updateDialogTitle();
-
-		tvTorrents.removeDataSource( instance );
-
-		instance.getComposite().dispose();
-
-		updateInstanceInfo();
-
-		if ( selected_instances.contains( instance ) && selected_instances.size() > 1 ){
-
-			List<OpenTorrentInstance> temp = new ArrayList<>( selected_instances );
-
-			temp.remove( instance );
-
-			selectInstances( temp );
-
-		}else{
-
-			int	num_instances = open_instances.size();
-
-			if ( num_instances > index ){
-
-				selectInstance( open_instances.get( index ));
-
-			}else if ( num_instances > 0 ){
-
-				selectInstance( open_instances.get( num_instances-1 ));
-
+		try{
+			updateDialogTitle();
+	
+			tvTorrents.removeDataSource( instance );
+	
+			instance.getComposite().dispose();
+	
+			updateInstanceInfo();
+	
+			if ( selected_instances.contains( instance ) && selected_instances.size() > 1 ){
+	
+				List<OpenTorrentInstance> temp = new ArrayList<>( selected_instances );
+	
+				temp.remove( instance );
+	
+				selectInstances( temp );
+	
 			}else{
-
-				selectInstance( null );
+	
+				int	num_instances = open_instances.size();
+	
+				if ( num_instances > index ){
+	
+					selectInstance( open_instances.get( index ));
+	
+				}else if ( num_instances > 0 ){
+	
+					selectInstance( open_instances.get( num_instances-1 ));
+	
+				}else{
+	
+					selectInstance( null );
+				}
 			}
-		}
-
-		swt_updateTVTorrentButtons();
-
-		refreshTVTorrentIndexes();
-
-		if ( is_removal ){
+	
+			swt_updateTVTorrentButtons();
+	
+			refreshTVTorrentIndexes();
 			
-			instance.cancelPressed();
-		}
-		
-		instance.dispose();
-		
-		if ( open_instances.isEmpty()){
+		}finally{
 			
-			if ( dlg != null ){
+			if ( is_removal ){
+			
+				try{
+					instance.cancelPressed();
+					
+				}catch( Throwable e ){
+					
+					Debug.out( e );
+				}
+			}
+			
+			try{
+				instance.dispose();
 				
-				dlg.close();
+			}catch( Throwable e ){
+				
+				Debug.out( e );
+			}
+			
+			if ( open_instances.isEmpty()){
+				
+				if ( dlg != null ){
+					
+					dlg.close();
+				}
 			}
 		}
 	}
@@ -2098,8 +2358,14 @@ public class OpenTorrentOptionsWindow
 		}
 
 		images_to_dispose.clear();
-
+		
 		tvTorrents.delete();
+		
+		tvTorrents = null;
+		
+		for ( Object[] entry: paramListeners ){
+			COConfigurationManager.removeParameterListener((String)entry[0],(ParameterListener)entry[1]);
+		}
 	}
 
 	protected class
@@ -2108,8 +2374,8 @@ public class OpenTorrentOptionsWindow
 	{
 		final private HashWrapper						hash;
 		
-		final private TorrentOpenOptions 				torrentOptions;
-		final private List<TorrentOpenOptions>			torrentOptionsMulti;
+		final private TorrentOpenOptions 					torrentOptions;
+		final private List<TorrentOpenOptions>				torrentOptionsMulti;
 		
 		final private boolean							isSingleOptions;		// true -> torrentOptions is active, false -> torrentOptions is null and torrentOptionsMulti active
 		
@@ -2120,6 +2386,8 @@ public class OpenTorrentOptionsWindow
 
 		private SWTSkin skin;
 
+		private boolean nativeExpandBar;
+		
 		/* prevents loop of modifications */
 		protected boolean bSkipDataDirModify = false;
 
@@ -2154,9 +2422,9 @@ public class OpenTorrentOptionsWindow
 
 		private long	currentSelectedDataSize;
 
-		private Map<File,FileStatsCacheItem> fileStatCache = new HashMap<>();
+		private Map<StringInterner.DirKey,FileStatsCacheItem> fileStatCache = new HashMap<>();
 
-		private Map<File,File> parentToRootCache = new HashMap<>();
+		private Map<StringInterner.DirKey,String> parentToRootCache = new HashMap<>();
 
 		private SWTSkinObjectExpandItem soExpandItemFiles;
 
@@ -2181,6 +2449,9 @@ public class OpenTorrentOptionsWindow
 		private Button btnUnmarkSelected;
 		private Button btnRename;
 		private Button btnRetarget;
+				
+		protected Map<String,DiscoveredTag> listDiscoveredTags = new TreeMap<>();
+
 		private Composite tagButtonsArea;
 
 		private TagFeatureFileLocation		tag_save_location;
@@ -2251,7 +2522,7 @@ public class OpenTorrentOptionsWindow
 
 						if ( !text.equals( toText )){
 
-							cmbDataDir.setText( toText );
+							cmbDataDirsetText( toText );
 						}
 					}
 				}
@@ -2276,77 +2547,41 @@ public class OpenTorrentOptionsWindow
 
 			if ( TagManagerFactory.getTagManager().isEnabled()){
 
-				try {
-					RelatedContentManager rcm = RelatedContentManager.getSingleton();
+				Map<String,Boolean> enabledNetworks = torrentOptions.getEnabledNetworks();
 
-					Map<String,Boolean> enabledNetworks = torrentOptions.getEnabledNetworks();
+				List<String> networks = new ArrayList<>();
 
-					List<String> networks = new ArrayList<>();
+				for ( Map.Entry<String,Boolean> entry: enabledNetworks.entrySet()){
 
-					for ( Map.Entry<String,Boolean> entry: enabledNetworks.entrySet()){
+					if ( entry.getValue()){
 
-						if ( entry.getValue()){
-
-							networks.add( entry.getKey());
-						}
+						networks.add( entry.getKey());
 					}
-
-					if ( networks.size() > 0 ){
-
-						final String[] nets = networks.toArray( new String[networks.size()]);
-
-						List<String>	tag_cache = TorrentUtils.getTagCache( torrentOptions.getTorrent());
-
-						synchronized( listDiscoveredTags ){
-							for ( String tag: tag_cache ){
-								String lcTag = tag.toLowerCase();
-								if ( !listDiscoveredTags.containsKey( lcTag )){
-									listDiscoveredTags.put( lcTag, new DiscoveredTag( tag, nets));								
-									torrentOptions.addSwarmTag( tag );
-								}
-							}
-						}
-						rcm.lookupAttributes(
-							hash.getBytes(),
-							nets,
-							new RelatedAttributeLookupListener(){
-
-								@Override
-								public void lookupStart() {
-								}
-
-								@Override
-								public void tagFound(String tag, String network) {
-
-									String lcTag = tag.toLowerCase();
-									synchronized( listDiscoveredTags ){
-										if (listDiscoveredTags.containsKey(lcTag)) {
-											return;
-										}
-										listDiscoveredTags.put( lcTag, new DiscoveredTag( tag, nets));
-										torrentOptions.addSwarmTag( tag );
-									}
-
-									buildTagButtonPanel();
-								}
-
-								@Override
-								public void lookupComplete() {
-								}
-
-								@Override
-								public void lookupFailed(ContentException error) {
-								}
-							});
-						}
-
-				} catch (ContentException e1) {
-					// TODO Auto-generated catch block
-					e1.printStackTrace();
 				}
 
-			}
+				if ( networks.size() > 0 ){
 
+					final String[] nets = networks.toArray( new String[networks.size()]);
+
+					List<String>	tag_cache = TorrentUtils.getTagCache( torrentOptions.getTorrent());
+
+					synchronized( listDiscoveredTags ){
+						for ( String tag: tag_cache ){
+							String lcTag = tag.toLowerCase();
+							if ( !listDiscoveredTags.containsKey( lcTag )){
+								listDiscoveredTags.put( lcTag, new DiscoveredTag( tag, nets));								
+								torrentOptions.addSwarmTag( tag );
+							}
+						}
+					}
+					
+						// decouple from instance to prevent long running lookup
+						// from holding reference to potentially large memory
+						// ui component
+					
+					rcmSearch( hash, nets );
+				}
+			}
 		}
 
 		private
@@ -2365,6 +2600,8 @@ public class OpenTorrentOptionsWindow
 			
 			changeListener		= _changeListener;
 
+			diskFreeInfoRefreshPending = true;
+			
 			shell = parent.getShell();
 		}
 
@@ -2409,6 +2646,20 @@ public class OpenTorrentOptionsWindow
 						"com/biglybt/ui/skin", "skin3_dlg_opentorrent_options_instance.properties" );
 
 			skin.initialize( parent, "expandview");
+			
+			SWTSkinObjectExpandBar eb =(SWTSkinObjectExpandBar)skin.getSkinObject( "expand-bar" );
+			
+			nativeExpandBar = eb.isNative();
+			
+			if ( !nativeExpandBar ){
+				
+				if ( !Utils.isDarkAppearanceNative()) {
+					
+					skin.getShell().setBackground( Colors.white );
+					
+					skin.getShell().setBackgroundMode( SWT.INHERIT_FORCE );
+				}
+			}
 			
 			if ( isSingleOptions ){
 				SWTSkinObject so = skin.getSkinObject("filearea-table");
@@ -2539,6 +2790,10 @@ public class OpenTorrentOptionsWindow
 		private void
 		layout()
 		{
+			/*
+			 * Don't appear to need this anymore (famous last words...)
+			 * It is very costly to do the layouts so let's hope
+			 
 			SWTSkinObjectExpandItem so = (SWTSkinObjectExpandItem)skin.getSkinObject("expanditem-saveto");
 
 			if ( so != null ){
@@ -2552,6 +2807,7 @@ public class OpenTorrentOptionsWindow
 					item.relayout();
 				}
 			}
+			*/
 		}
 
 		private void
@@ -2565,6 +2821,23 @@ public class OpenTorrentOptionsWindow
 			tagButtonsUI.updateFields(null);
 		}
 
+		private void
+		rcmTagFound(
+			String		tag,
+			String[]	nets )
+		{
+			String lcTag = tag.toLowerCase();
+			synchronized( listDiscoveredTags ){
+				if (listDiscoveredTags.containsKey(lcTag)) {
+					return;
+				}
+				listDiscoveredTags.put( lcTag, new DiscoveredTag( tag, nets));
+				torrentOptions.addSwarmTag( tag );
+			}
+
+			buildTagButtonPanel();
+		}
+		
 		private void
 		showTreeView()
 		{
@@ -2630,18 +2903,20 @@ public class OpenTorrentOptionsWindow
 						pos = p+1;
 					}
 
+					boolean isLeaf = p == -1 || pos == len;
+							
 					TreeNode n = node.getChild( bit );
 
 					if ( n == null ){
 
-						n = new TreeNode( node, bit );
+						n = new TreeNode( node, isLeaf?bit:StringInterner.intern(bit));
 
 						node.addChild( n );
 					}
 
 					node = n;
 
-					if ( p == -1 || pos == len) {
+					if ( isLeaf ) {
 
 						node.setFile( file );
 
@@ -4271,10 +4546,10 @@ public class OpenTorrentOptionsWindow
 						}
 	
 						if (!file.exists()) {
-							fileInfo.isValid = false;
+							fileInfo.setValid( false );
 							bTorrentValid = false;
-						} else if (!fileInfo.isValid) {
-							fileInfo.isValid = true;
+						} else if (!fileInfo.isValid()) {
+							fileInfo.setValid( true );
 						}
 					}
 					
@@ -4312,48 +4587,81 @@ public class OpenTorrentOptionsWindow
 			}
 		}
 
-		protected void cmbDataDirChanged() {
-
-			if (bSkipDataDirModify || cmbDataDir == null) {
+		protected void 
+		cmbDataDirChanged() 
+		{
+			if ( cmbDataDir == null ){
+				
 				return;
 			}
+			
 			String dirText = cmbDataDir.getText();
 
-			File moc = null;
-			
-			for ( TorrentOpenOptions too: torrentOptionsMulti ){
-				too.setParentDir( dirText);
-				
-				moc = too.getMoveOnComplete();
-			}
-
-			checkSeedingMode();
-
-			if (!Constants.isOSX) { // See Eclipse Bug 292449
-				File file = FileUtil.newFile( dirText );
-				if (!file.isDirectory()) {
-					cmbDataDir.setBackground(Colors.colorErrorBG);
-					// make the error state visible
-					soExpandItemSaveTo.setExpanded(true);
-				} else {
-					cmbDataDir.setBackground(null);
+			if ( !bSkipDataDirModify ){
+									
+				for ( TorrentOpenOptions too: torrentOptionsMulti ){
+					
+					too.setParentDir( dirText);
 				}
-				cmbDataDir.redraw();
-				cmbDataDir.update();
+	
+				checkSeedingMode();
+	
+				if (!Constants.isOSX) { // See Eclipse Bug 292449
+					File file = FileUtil.newFile( dirText );
+					if (!file.isDirectory()) {
+						cmbDataDir.setBackground(Colors.colorErrorBG);
+						// make the error state visible
+						soExpandItemSaveTo.setExpanded(true);
+					} else {
+						Utils.setSkinnedBackground( cmbDataDir,(Color)null );
+					}
+					cmbDataDir.redraw();
+					cmbDataDir.update();
+				}
 			}
+			
+			if ( soExpandItemSaveTo != null ){
 
-			if (soExpandItemSaveTo != null) {
+				File moc = null;
+				
+				boolean mocSame = true;
+
+				for ( TorrentOpenOptions too: torrentOptionsMulti ){
+					
+					File m = too.getMoveOnComplete();
+					
+					if ( m != moc ){
+						
+						if ( m == null || moc == null ||!m.equals( moc )){
+							
+							moc 	= m;	// so we show moc but not dir
+							mocSame = false;
+							
+							break;
+							
+						}else{
+							
+							moc = m;
+						}
+					}
+				}
+				
 				String s = MessageText.getString("OpenTorrentOptions.header.saveto",
 						new String[] { dirText });
 				
 				if ( moc != null ){
 					s += "; " + MessageText.getString( "label.move.on.comp" );
+					
+					if ( mocSame ){
+						s += ": " + moc.getAbsolutePath();
+					}
 				}
 				soExpandItemSaveTo.setText(s);
 			}
+	
 			diskFreeInfoRefreshPending = true;
 		}
-
+	
 		protected void setSelectedQueueLocation(int iLocation) {
 			for ( TorrentOpenOptions to: torrentOptionsMulti ){
 				to.setQueueLocation( iLocation );
@@ -4634,14 +4942,14 @@ public class OpenTorrentOptionsWindow
 									f_pi.getIPC().invoke(
 										"lookupBySize", 
 											new Object[]{
-												new Long(file.lSize),
+												new Long(file.getSize()),
 												new String[]{ AENetworkClassifier.AT_PUBLIC },
 												file.getDestFileName() });
 										
 								}catch( Throwable e ){
 								
 									f_pi.getIPC().invoke(
-										"lookupBySize", new Object[]{new Long(file.lSize)});
+										"lookupBySize", new Object[]{new Long(file.getSize())});
 								}
 							}catch (Throwable e) {
 
@@ -4892,7 +5200,7 @@ public class OpenTorrentOptionsWindow
 											public void
 											widgetSelected(SelectionEvent e) {
 
-												cmbDataDir.setText( str );
+												cmbDataDirsetText( str );
 											}
 										});
 								}
@@ -4941,7 +5249,7 @@ public class OpenTorrentOptionsWindow
 			for (String s : dirList) {
 				
 				if (torrentOptions == null || !s.equals(torrentOptions.getParentDir())) {
-					cmbDataDir.add(s);
+					cmbDataDiradd(s);
 				}
 			}
 
@@ -4965,12 +5273,14 @@ public class OpenTorrentOptionsWindow
 
 					DirectoryDialog dDialog = new DirectoryDialog(cmbDataDir.getShell(),
 							SWT.SYSTEM_MODAL);
-					dDialog.setFilterPath(f.getAbsolutePath());
+					
+					Utils.setFilterPathWithTimeout( dDialog, f.getAbsolutePath() );
+					
 					dDialog.setMessage(MessageText.getString("MainWindow.dialog.choose.savepath_forallfiles"));
 					sSavePath = dDialog.open();
 
 					if (sSavePath != null) {
-						cmbDataDir.setText(sSavePath);
+						cmbDataDirsetText(sSavePath);
 					}
 				}
 			});
@@ -5265,7 +5575,7 @@ public class OpenTorrentOptionsWindow
 
 								String filter_path = TorrentOpener.getFilterPathData();
 
-								dd.setFilterPath(filter_path);
+								Utils.setFilterPathWithTimeout( dd, filter_path );
 
 								dd.setText(MessageText.getString("MyTorrentsView.menu.movedata.dialog"));
 
@@ -5393,9 +5703,12 @@ public class OpenTorrentOptionsWindow
 
 		}
 
-		private void setupStartOptions(SWTSkinObjectExpandItem so) {
-			soStartOptionsExpandItem = so;
-			Composite cTorrentOptions = so.getComposite();
+		private void setupStartOptions(SWTSkinObjectExpandItem expandItem) {
+			soStartOptionsExpandItem = expandItem;
+			
+			SWTSkinObjectContainer container = (SWTSkinObjectContainer)skin.getSkinObject("start-options-container");
+			
+			Composite cTorrentOptions = container==null?expandItem.getComposite():container.getComposite();
 
 			Composite cTorrentModes = new Composite(cTorrentOptions, SWT.NONE);
 			GridData gridData = new GridData(GridData.FILL_HORIZONTAL);
@@ -5484,8 +5797,17 @@ public class OpenTorrentOptionsWindow
 				gridData = new GridData(GridData.VERTICAL_ALIGN_CENTER);
 				Messages.setLanguageText(label, "label.initial_tags");
 
-				Composite sc = Utils.createScrolledComposite( tagRight, so.getExpandItem().getParent().getParent());
-
+				Composite sc;
+				
+				if ( nativeExpandBar ){
+				
+					sc = Utils.createScrolledComposite( tagRight, soStartOptionsExpandItem.getParentComposite());
+					
+				}else{
+					
+					sc = tagRight;
+				}
+				
 				if ( Constants.isWindows ){
 					sc.setBackground( Colors.white );
 					sc.setBackgroundMode( SWT.INHERIT_DEFAULT );
@@ -5914,7 +6236,7 @@ public class OpenTorrentOptionsWindow
 			
 				// without this the expando sometimes get stuck with the wrong height and therefore a truncated view
 			
-			soStartOptionsExpandItem.getExpandItem().setHeight( soStartOptionsExpandItem.getComposite().computeSize( SWT.DEFAULT,  SWT.DEFAULT).y );
+			soStartOptionsExpandItem.setHeight( soStartOptionsExpandItem.getComposite().computeSize( SWT.DEFAULT,  SWT.DEFAULT).y );
 		}
 
 		private boolean removeInitialTag(List<Tag> tags, Tag tag) {
@@ -6025,71 +6347,7 @@ public class OpenTorrentOptionsWindow
 		}
 
 		private void setupTVFiles(SWTSkinObjectContainer soFilesTable, SWTSkinObjectTextbox soFilesFilter ) {
-			TableColumnManager tcm = TableColumnManager.getInstance();
-			if (tcm.getDefaultColumnNames(TABLEID_FILES) == null) {
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Position.COLUMN_ID,
-						new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Position(column);
-							}
-						});
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Download.COLUMN_ID,
-						new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Download(column);
-							}
-						});
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Name.COLUMN_ID, new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Name(column);
-							}
-						});
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Size.COLUMN_ID, new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Size(column);
-							}
-						});
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Path.COLUMN_ID, new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Path(column);
-							}
-						});
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Ext.COLUMN_ID, new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Ext(column);
-							}
-						});
-
-				tcm.registerColumn(TorrentOpenFileOptions.class,
-						TableColumnOTOF_Priority.COLUMN_ID, new TableColumnCreationListener() {
-							@Override
-							public void tableColumnCreated(TableColumn column) {
-								new TableColumnOTOF_Priority(column);
-							}
-						});
-
-				tcm.setDefaultColumnNames(TABLEID_FILES, new String[] {
-					TableColumnOTOF_Position.COLUMN_ID,
-					TableColumnOTOF_Download.COLUMN_ID,
-					TableColumnOTOF_Name.COLUMN_ID,
-					TableColumnOTOF_Size.COLUMN_ID,
-					TableColumnOTOF_Path.COLUMN_ID,
-					TableColumnOTOF_Priority.COLUMN_ID
-				});
-				tcm.setDefaultSortColumnName(TABLEID_FILES, TableColumnOTOF_Position.COLUMN_ID);
-			}
+			setupTableFiles();
 
 			tvFiles = TableViewFactory.createTableViewSWT(TorrentOpenFileOptions.class,
 					TABLEID_FILES, TABLEID_FILES, null, "#", SWT.BORDER
@@ -6384,7 +6642,7 @@ public class OpenTorrentOptionsWindow
 
 
 					String dest_path = tfi_focus.getDestPathName();
-					String parentDir = tfi_focus.parent.getParentDir();
+					String parentDir = tfi_focus.getTorrentOptions().getParentDir();
 
 					List<String> folder_list = new ArrayList<>();
 
@@ -6751,7 +7009,7 @@ public class OpenTorrentOptionsWindow
 						boolean	enable=false;
 						if ( rows.length == 1 ){
 							TorrentOpenFileOptions tfi = ((TorrentOpenFileOptions) rows[0].getDataSource());
-							enable = tfi.lSize >= 50*1024*1024;
+							enable = tfi.getSize() >= 50*1024*1024;
 						}
 						btnSwarmIt.setEnabled(enable);
 					}
@@ -6830,7 +7088,9 @@ public class OpenTorrentOptionsWindow
 				if ( !filterPath.exists()){
 					filterPath = filterPath.getParentFile();
 				}
-				dDialog.setFilterPath( filterPath.getAbsolutePath());
+				
+				Utils.setFilterPathWithTimeout( dDialog, filterPath.getAbsolutePath() );
+				
 				dDialog.setMessage(MessageText.getString("MainWindow.dialog.choose.savepath")
 						+ " (" + torrentOptions.getTorrentName() + ")");
 				String sNewDir = dDialog.open();
@@ -7024,7 +7284,7 @@ public class OpenTorrentOptionsWindow
 
 				if ( current_parent.length() > 0 ){
 
-					dDialog.setFilterPath( current_parent );
+					Utils.setFilterPathWithTimeout( dDialog, current_parent );
 				}
 
 				dDialog.setMessage(MessageText.getString("MainWindow.dialog.choose.savepath_forallfiles"));
@@ -7077,7 +7337,7 @@ public class OpenTorrentOptionsWindow
 				}
 			}else{
 				for (TorrentOpenFileOptions fileInfo : infos) {
-					int style = (fileInfo.parent.getStartMode() == TorrentOpenOptions.STARTMODE_SEEDING)
+					int style = (fileInfo.getTorrentOptions().getStartMode() == TorrentOpenOptions.STARTMODE_SEEDING)
 							? SWT.OPEN : SWT.SAVE;
 					FileDialog fDialog = new FileDialog(shell, SWT.SYSTEM_MODAL
 							| style);
@@ -7100,27 +7360,28 @@ public class OpenTorrentOptionsWindow
 						}
 					}
 
-					if (sFilterPath != null){
-						fDialog.setFilterPath(sFilterPath);
+					if ( sFilterPath != null ){
+						
+						Utils.setFilterPathWithTimeout( fDialog, sFilterPath );
 					}
 
 					fDialog.setFileName(sFileName);
 					fDialog.setText(MessageText.getString("MainWindow.dialog.choose.savepath")
-							+ " (" + fileInfo.orgFullName + ")");
+							+ " (" + fileInfo.getOriginalFullName() + ")");
 					String sNewName = fDialog.open();
 
 					if (sNewName == null)
 						return;
 
-					if (fileInfo.parent.getStartMode() == TorrentOpenOptions.STARTMODE_SEEDING) {
+					if (fileInfo.getTorrentOptions().getStartMode() == TorrentOpenOptions.STARTMODE_SEEDING) {
 						File file = FileUtil.newFile(sNewName);
-						if (file.length() == fileInfo.lSize)
+						if (file.length() == fileInfo.getSize())
 							fileInfo.setFullDestName(sNewName);
 						else {
 							MessageBoxShell mb = new MessageBoxShell(SWT.OK,
 									"OpenTorrentWindow.mb.badSize", new String[] {
 										file.getName(),
-										fileInfo.orgFullName
+										fileInfo.getOriginalFullName()
 									});
 							mb.setParent(shell);
 							mb.open(null);
@@ -7201,7 +7462,12 @@ public class OpenTorrentOptionsWindow
 			if ( torrent != null ){
 				so = skin.getSkinObject("torrentinfo-trackername");
 				if (so instanceof SWTSkinObjectText) {
-					((SWTSkinObjectText) so).setText(TrackerNameItem.getTrackerName(torrent) + ((torrent==null||!torrent.getPrivate())?"":(" (private)")));
+					String trackerName = 
+							MessageText.getString( "label.tracker" ) + ": " +
+							TrackerNameItem.getTrackerName(torrent) + 
+							((torrent==null||!torrent.getPrivate())?"":(" (" + MessageText.getString( "label.private" ) + ")"));
+					
+					((SWTSkinObjectText) so).setText(trackerName);
 				}
 
 				so = skin.getSkinObject("torrentinfo-comment");
@@ -7210,6 +7476,8 @@ public class OpenTorrentOptionsWindow
 					try {
 						LocaleUtilDecoder decoder = LocaleTorrentUtil.getTorrentEncoding(torrent);
 						String s = decoder.decodeString(torrent.getComment());
+						
+						s = MessageText.getString("GeneralView.label.comment") + " " + (s==null?"":s);
 						((SWTSkinObjectText) so).setText(s);
 					} catch (UnsupportedEncodingException e) {
 					} catch (TOTorrentException e) {
@@ -7219,6 +7487,8 @@ public class OpenTorrentOptionsWindow
 				so = skin.getSkinObject("torrentinfo-createdon");
 				if (so instanceof SWTSkinObjectText) {
 					String creation_date = DisplayFormatters.formatDate(torrent.getCreationDate() * 1000l);
+					
+					creation_date = MessageText.getString( "GeneralView.label.creationdate" ) + " " + creation_date;
 					((SWTSkinObjectText) so).setText(creation_date);
 				}
 
@@ -7289,6 +7559,8 @@ public class OpenTorrentOptionsWindow
 					mi.setText( MessageText.getString( "LocaleUtil.title" ));
 					
 					mi.addListener( SWT.Selection, (ev)->chooseEncoding.run());
+					
+					mi.setEnabled( LocaleTorrentUtil.canChangeTorrentEncoding(torrent));
 					
 					mi = new MenuItem( menu, SWT.PUSH );
 					
@@ -7767,6 +8039,45 @@ public class OpenTorrentOptionsWindow
 			}
 		}
 
+		private void
+		cmbDataDiradd(
+			String		item )
+		{
+			String[] existing = cmbDataDir.getItems();
+			
+			for ( String e: existing ){
+				
+				if ( e.equals( item )){
+					
+					return;
+				}
+			}
+			
+			cmbDataDir.add( item );
+		}
+		
+		private void
+		cmbDataDirsetText(
+			String		text )
+		{
+			cmbDataDir.setText( text );
+			
+				// ensure that the text is one of the items otherwise expanding the combo to show
+				// the available items will cause the existing text value to be lost
+			
+			String[] existing = cmbDataDir.getItems();
+			
+			for ( String e: existing ){
+				
+				if ( e.equals( text )){
+					
+					return;
+				}
+			}
+			
+			cmbDataDir.add(text, 0);
+		}
+		
 		private void updateDataDirCombo() {
 
 			if (cmbDataDir == null) {
@@ -7799,17 +8110,17 @@ public class OpenTorrentOptionsWindow
 
 					if ( not_same ){
 
-						cmbDataDir.setText( COConfigurationManager.getStringParameter(PARAM_DEFSAVEPATH));
+						cmbDataDirsetText( COConfigurationManager.getStringParameter(PARAM_DEFSAVEPATH));
 
 					}else{
 
 							// prev_parent can be null when we're tearing down the dialog...
 
-						cmbDataDir.setText( prev_parent==null?"":prev_parent );
+						cmbDataDirsetText( prev_parent==null?"":prev_parent );
 					}
 				}else{
 
-					cmbDataDir.setText( torrentOptions.getParentDir());
+					cmbDataDirsetText( torrentOptions.getParentDir());
 				}
 
 			}finally{
@@ -7823,7 +8134,7 @@ public class OpenTorrentOptionsWindow
 			String	path )
 		{
 			if ( cmbDataDir != null ){
-				cmbDataDir.setText( path );
+				cmbDataDirsetText( path );
 			}
 		}
 
@@ -7939,10 +8250,10 @@ public class OpenTorrentOptionsWindow
 
 			TorrentOpenFileOptions[] dataFiles = torrentOptions.getFiles();
 			for (TorrentOpenFileOptions file : dataFiles) {
-				totalSize += file.lSize;
+				totalSize += file.getSize();
 
 				if (file.isToDownload()) {
-					checkedSize += file.lSize;
+					checkedSize += file.getSize();
 					numToDownload++;
 				}
 			}
@@ -8037,53 +8348,94 @@ public class OpenTorrentOptionsWindow
 				diskFreeInfoRefreshRunning = true;
 				diskFreeInfoRefreshPending = false;
 
-				final HashSet FSroots = new HashSet(Arrays.asList(Utils.listFileRootsWithTimeout()));
-				final HashMap partitions = new HashMap();
+				File[] FSfiles = Utils.listFileRootsWithTimeout();
+				
+				final HashMap<File,File> FSroots = new HashMap<>();
+						
+				for ( File f: FSfiles ){
+					
+					FSroots.put( f, f );
+				}
+				
+				final HashMap<String,Partition> partitions = new HashMap();
 
 				for ( TorrentOpenOptions too: torrentOptionsMulti ){
+					
 					TorrentOpenFileOptions[] files = too.getFiles();
-					for (int j = 0; j < files.length; j++) {
+					
+					for ( int j = 0; j < files.length; j++){
+						
 						TorrentOpenFileOptions file = files[j];
+						
 						if (!file.isToDownload())
 							continue;
 
 						// reduce each file to its partition root
-						File root = file.getDestFileFullName().getAbsoluteFile();
+						File rootFile = file.getDestFileFullName().getAbsoluteFile();
 
-						Partition part = (Partition) partitions.get(parentToRootCache.get(root.getParentFile()));
+						StringInterner.DirKey parentKey = new StringInterner.DirKey( rootFile.getParentFile());
+						
+						Partition part = partitions.get(parentToRootCache.get(parentKey));
 
-						if (part == null) {
+						if ( part == null ){
+							
 							File next;
-							while (true) {
-								root = root.getParentFile();
-								next = root.getParentFile();
-								if (next == null)
+							
+							while (true){
+								
+								rootFile = rootFile.getParentFile();
+								
+								next = rootFile.getParentFile();
+								
+								if ( next == null ){
+									
+									File rf = FSroots.get( rootFile );
+									
+									if ( rf != null ){
+										
+										rootFile = rf;
+									}
+									
 									break;
-
-								// bubble up until we hit an existing directory
-								if (!getCachedExistsStat(root) || !root.isDirectory())
+								}
+								
+									// bubble up until we hit an existing directory
+								
+								if (!getCachedExistsStat(rootFile) || !rootFile.isDirectory()){
+									
 									continue;
-
-								// check for mount points (different free space) or simple loops in the directory structure
-								if (FSroots.contains(root) || root.equals(next)
-										|| getCachedDirFreeSpace(next) != getCachedDirFreeSpace(root))
+								}
+								
+								File rf = FSroots.get( rootFile );
+								
+								if ( rf != null ){
+									
+									rootFile = rf;
+									
 									break;
+								}
+								
+								if ( rootFile.equals( next )){
+									
+									break;
+								}
 							}
 
-							parentToRootCache.put(
-									file.getDestFileFullName().getAbsoluteFile().getParentFile(),
-									root);
+							String rootStr = StringInterner.intern( rootFile.getAbsolutePath());
+							
+							parentToRootCache.put( parentKey, rootStr);
 
-							part = (Partition) partitions.get(root);
+							part = partitions.get(rootStr);
 
-							if (part == null) {
-								part = new Partition(root);
+							if ( part == null ){
 								
-								partitions.put(root, part);
+								part = new Partition(rootFile);
+								
+								partitions.put(rootStr, part);
 							}
 						}
 
-						part.bytesToConsume += file.lSize;
+						part.bytesToConsume += file.getSize();
 					}
 				}
 
@@ -8100,16 +8452,37 @@ public class OpenTorrentOptionsWindow
 
 						boolean filesTooBig = part.bytesToConsume > part.freeSpace.freeSpace;
 
+						long space = part.freeSpace.freeSpace;
+						
+						String freeSpace;
+						
+						if ( space < 0 ){
+							freeSpace = "?";
+						}else{
+							freeSpace = DisplayFormatters.formatByteCountToKiBEtc(space);
+						}
+						
 						String s = MessageText.getString("v3.MainWindow.xofx",
 								new String[] {
 							DisplayFormatters.formatByteCountToKiBEtc(part.bytesToConsume),
-							DisplayFormatters.formatByteCountToKiBEtc(part.freeSpace.freeSpace)
+							freeSpace
 						});
 
+						File root = part.root;
+						
+						File rootFile = FSroots.get( root );
+						
+						if ( rootFile == null ){
+							
+							rootFile = root;
+						}
+						
+						String rootStr = rootFile.getPath();
+							
 						Label l;
 						l = new Label(diskspaceComp, SWT.NONE);
 						l.setForeground(filesTooBig ? Colors.colorError : null);
-						l.setText(part.root.getPath());
+						l.setText( rootStr );
 						l.setLayoutData(new GridData(SWT.END, SWT.TOP, false, false));
 
 						l = new Label(diskspaceComp, SWT.NONE);
@@ -8148,6 +8521,8 @@ public class OpenTorrentOptionsWindow
 			}
 
 			boolean isPathInvalid = dataDirPassed.length() == 0 || filePassed.isFile();
+			boolean ignorePathInvalid = false;
+					
 			if (!isPathInvalid && !filePassed.isDirectory()) {
 				MessageBoxShell mb = new MessageBoxShell(SWT.YES | SWT.NO
 						| SWT.ICON_QUESTION, "OpenTorrentWindow.mb.askCreateDir",
@@ -8161,12 +8536,24 @@ public class OpenTorrentOptionsWindow
 				if (doCreate == SWT.YES)
 					isPathInvalid = !FileUtil.mkdirs(filePassed);
 				else {
+					/*
 					cmbDataDir.setFocus();
 					return false;
+					*/
+					
+						// User chose to continue with invalid folder, guess they want to add the download and fix things later
+					
+						// We can only allow this for non-simple torrents due to the horrors of simple torrent path issues, see
+						// comment below...
+					
+					if ( !torrentOptions.isSimpleTorrent()){
+					
+						ignorePathInvalid = true;
+					}
 				}
 			}
 
-			if (isPathInvalid) {
+			if (isPathInvalid && !ignorePathInvalid ) {
 				MessageBoxShell mb = new MessageBoxShell(SWT.OK | SWT.ICON_ERROR,
 						"OpenTorrentWindow.mb.noGlobalDestDir", new String[] {
 							filePassed.toString()
@@ -8228,7 +8615,7 @@ public class OpenTorrentOptionsWindow
 				torrentOptionsDataDir = torrentOptionsDataDir.getParentFile();	// for non-simple this points to the top folder in download
 			}
 
-			if (!torrentOptionsDataDir.isDirectory() && !FileUtil.mkdirs(torrentOptionsDataDir)) {
+			if (!torrentOptionsDataDir.isDirectory() && !FileUtil.mkdirs(torrentOptionsDataDir) && !ignorePathInvalid) {
 				MessageBoxShell mb = new MessageBoxShell(SWT.OK | SWT.ICON_ERROR,
 						"OpenTorrentWindow.mb.noDestDir", new String[] {
 						torrentOptionsDataDir.toString(),
@@ -8250,16 +8637,41 @@ public class OpenTorrentOptionsWindow
 			}
 
 			TorrentOpenFileOptions[] files = torrentOptions.getFiles();
+			
+				// try to minimise the File::exists calls as might be over a network
+			
+			Set<String> missing_parents = new HashSet<>();
+			Set<String> valid_parents 	= new HashSet<>();
+			
 			for (int j = 0; j < files.length; j++) {
 				TorrentOpenFileOptions fileInfo = files[j];
-				if (fileInfo.getDestFileFullName().exists()) {
-					sExistingFiles += fileInfo.orgFullName + " - "
-							+ torrentOptions.getTorrentName() + "\n";
-					iNumExistingFiles++;
-					if (iNumExistingFiles > 5) {
-						// this has the potential effect of adding 5 files from the first
-						// torrent and then 1 file from each of the remaining torrents
-						break;
+				File f = fileInfo.getDestFileFullName();
+				String parent = f.getParent();
+				if ( parent == null || !missing_parents.contains( parent )){
+					if (f.exists()){
+						sExistingFiles += fileInfo.getOriginalFullName() + " - "
+								+ torrentOptions.getTorrentName() + "\n";
+						iNumExistingFiles++;
+						if (iNumExistingFiles > 5) {
+							// this has the potential effect of adding 5 files from the first
+							// torrent and then 1 file from each of the remaining torrents
+							break;
+						}
+					}else{
+						File pf = f.getParentFile();
+						while( pf != null ){
+							String path = pf.getPath();
+							if ( valid_parents.contains( path )){
+								break;
+							}
+							if ( pf.exists()){
+								valid_parents.add( path );
+								break;
+							}else{
+								missing_parents.add( path );
+								pf = pf.getParentFile();
+							}
+						}
 					}
 				}
 			}
@@ -8417,6 +8829,15 @@ public class OpenTorrentOptionsWindow
 		{
 			tvFiles.delete();
 			
+			tvFiles = null;
+			
+			if ( tagButtonsUI != null ){
+				
+				tagButtonsUI.dispose();
+				
+				tagButtonsUI = null;
+			}
+						
 			COConfigurationManager.removeParameterListeners(
 					new String[]{
 						"File.Torrent.AutoSkipExtensions",
@@ -8433,9 +8854,13 @@ public class OpenTorrentOptionsWindow
 		getCachedDirFreeSpace(
 			File directory) 
 		{
-			FileStatsCacheItem item = (FileStatsCacheItem) fileStatCache.get(directory);
-			if (item == null){
-				fileStatCache.put(directory, item = new FileStatsCacheItem(directory));
+			StringInterner.DirKey key = new StringInterner.DirKey( directory );
+			
+			FileStatsCacheItem item = (FileStatsCacheItem) fileStatCache.get(key);
+			
+			if ( item == null ){
+				
+				fileStatCache.put(key, item = new FileStatsCacheItem(key, directory ));
 			}
 			return item;
 		}
@@ -8444,18 +8869,23 @@ public class OpenTorrentOptionsWindow
 		getCachedExistsStat(
 			File directory) 
 		{
-			FileStatsCacheItem item = (FileStatsCacheItem) fileStatCache.get(directory);
-			if (item == null){
-				fileStatCache.put(directory, item = new FileStatsCacheItem(directory));
+			StringInterner.DirKey key = new StringInterner.DirKey( directory );
+			
+			FileStatsCacheItem item = (FileStatsCacheItem) fileStatCache.get(key);
+			
+			if ( item == null ){
+				
+				fileStatCache.put(key, item = new FileStatsCacheItem(key, directory ));
 			}
+			
 			return item.exists;
 		}
 
 		private class 
 		FileStatsCacheItem
 		{
-			final File		file;
-			final boolean 	exists;
+			final StringInterner.DirKey		dirKey;
+			final boolean 					exists;
 
 			volatile long freeSpace;
 
@@ -8464,15 +8894,16 @@ public class OpenTorrentOptionsWindow
 			
 			public 
 			FileStatsCacheItem(
-				File f) 
+				StringInterner.DirKey 	k,
+				File					dir )
 			{
-				file = f;
+				dirKey = k;
 				
-				exists = file.exists();
+				exists = dir.exists();
 				
 				if ( exists ){
 					
-					freeSpace = FileUtil.getUsableSpace( file );
+					freeSpace = FileUtil.getUsableSpace( dir );
 					
 				}else{
 					
@@ -8500,7 +8931,9 @@ public class OpenTorrentOptionsWindow
 					try{
 						//long start = SystemTime.getMonotonousTime();
 						
-						long space = FileUtil.getUsableSpace(file);
+						File file = dirKey.getFile();
+						
+						long space = FileUtil.getUsableSpace( file );
 						
 						//System.out.println( "getFreeSpace(" + file + " ) - " + (SystemTime.getMonotonousTime() - start ));
 						
@@ -8775,7 +9208,7 @@ public class OpenTorrentOptionsWindow
 
 			if ( data instanceof TorrentOpenFileOptions ){
 
-				size = ((TorrentOpenFileOptions)data).lSize;
+				size = ((TorrentOpenFileOptions)data).getSize();
 
 			}else{
 

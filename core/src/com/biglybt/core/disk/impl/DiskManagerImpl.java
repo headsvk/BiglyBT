@@ -146,13 +146,19 @@ DiskManagerImpl
 	
 	static boolean	skip_incomp_dl_file_checks;
 	static boolean	skip_comp_dl_file_checks;
-
+	static boolean	switch_to_upload_only_enable;
+	static boolean	enable_sparse_files;
+	static boolean	sparse_files_dont_preallocate;
+	
 	static{
 		 COConfigurationManager.addAndFireParameterListeners(
 			new String[]{
 				ConfigKeys.File.BCFG_MISSING_FILE_DOWNLOAD_RESTART,
 				ConfigKeys.File.BCFG_SKIP_COMP_DL_FILE_CHECKS,
 				ConfigKeys.File.BCFG_SKIP_INCOMP_DL_FILE_CHECKS,
+				ConfigKeys.File.BCFG_UPLOAD_ONLY_ON_WRITE_ERROR_ENABLE,
+				ConfigKeys.File.BCFG_ENABLE_SPARSE_FILES,
+				ConfigKeys.File.BCFG_SPARSE_FILES_NO_PREALLOC,
 			},
 			new ParameterListener(){
 				@Override
@@ -161,6 +167,9 @@ DiskManagerImpl
 					missing_file_dl_restart_enabled = COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_MISSING_FILE_DOWNLOAD_RESTART );
 	    	    	skip_comp_dl_file_checks		= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_SKIP_COMP_DL_FILE_CHECKS );
 	    	    	skip_incomp_dl_file_checks		= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_SKIP_INCOMP_DL_FILE_CHECKS );
+	    	    	switch_to_upload_only_enable	= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_UPLOAD_ONLY_ON_WRITE_ERROR_ENABLE );
+	    	    	enable_sparse_files				= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_ENABLE_SPARSE_FILES );
+	    	    	sparse_files_dont_preallocate	= COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_SPARSE_FILES_NO_PREALLOC );
 				}
 			});
 	}
@@ -168,10 +177,14 @@ DiskManagerImpl
     private static final DiskManagerRecheckScheduler      recheck_scheduler       = new DiskManagerRecheckScheduler();
     private static final DiskManagerAllocationScheduler   allocation_scheduler    = new DiskManagerAllocationScheduler();
 
-    private static final ThreadPool	start_pool = new ThreadPool( "DiskManager:start", 64, true );
+    private static final ThreadPool<AERunnable>	start_pool = new ThreadPool<>( "DiskManager:start", 64, true );
 
     static{
     	start_pool.setThreadPriority( Thread.MIN_PRIORITY );
+    	
+    		// we want semi-started downloads to close tidily on closedown
+    	
+    	start_pool.setDaemon( false );
     }
 
     private boolean used    = false;
@@ -306,6 +319,8 @@ DiskManagerImpl
     private final Object   file_piece_lock  = new Object();
 
     private final BitFlags	availability;
+    
+    private volatile boolean switched_to_upload_only;
     
     public
     DiskManagerImpl(
@@ -591,7 +606,9 @@ DiskManagerImpl
 
         boolean[] stop_after_start = { false };
         
-        int[] alloc_result = allocateFiles( stop_after_start );
+        Map<DiskManagerFileInfo,Long>	file_sizes = new HashMap<>();
+        
+        int[] alloc_result = allocateFiles( file_sizes, stop_after_start );
 
         int	newFiles 		= alloc_result[0];
         int	notNeededFiles	= alloc_result[1];
@@ -612,7 +629,7 @@ DiskManagerImpl
 
 	        if ( newFiles == 0 ){
 
-	            resume_handler.checkAllPieces(false, download_manager.isForceRechecking(), (p)->{ percentDone = p; });
+	            resume_handler.checkAllPieces(false, download_manager.isForceRechecking(), file_sizes, (p)->{ percentDone = p; });
 
 	            	// unlikely to need piece list, force discard
 
@@ -624,7 +641,7 @@ DiskManagerImpl
 
 	                //  if not a fresh torrent, check pieces ignoring fast resume data
 
-	            resume_handler.checkAllPieces(true, download_manager.isForceRechecking(), (p)->{ percentDone = p; });
+	            resume_handler.checkAllPieces(true, download_manager.isForceRechecking(), file_sizes, (p)->{ percentDone = p; });
 	        }
         }
 
@@ -734,23 +751,35 @@ DiskManagerImpl
                     }
                 }catch ( Throwable e ){
 
-                    setFailed( DiskManager.ET_OTHER, "File close fails", e );
+                    setFailed( DiskManager.ET_OTHER, "File close fails", e, switched_to_upload_only );
                 }
             }
         }
 
-        if ( getState() == DiskManager.READY || ( getState() == DiskManager.FAULTY && errorType == ET_STOP_DURING_INIT )){
-
-            try{
-
-                saveResumeData( false );
-
-            }catch( Exception e ){
-
-                setFailed( DiskManager.ET_OTHER, "Resume data save fails", e );
-            }
+        DownloadManagerState state = download_manager.getDownloadState();
+        
+        try{
+        		// saving resume data might well save the state, however we're going to
+        		// save the state below anyway 
+        	
+        	state.suppressStateSave( true );
+        
+	        if ( getState() == DiskManager.READY || ( getState() == DiskManager.FAULTY && errorType == ET_STOP_DURING_INIT )){
+	
+	            try{
+	
+	                saveResumeData( false );
+	
+	            }catch( Exception e ){
+	
+	                setFailed( DiskManager.ET_OTHER, "Resume data save fails", e, switched_to_upload_only );
+	            }
+	        }
+        }finally{
+        	
+        	state.suppressStateSave( false );
         }
-
+        
         saveState( false );
 
         // can't be used after a stop so we might as well clear down the listeners
@@ -808,7 +837,7 @@ DiskManagerImpl
 
             DMPieceMapperFile pm_info = pm_files[i];
 
-            String relative_file = pm_info.getRelativeDataPath();
+            StringInterner.FileKey relative_file = pm_info.getRelativeDataPath();
 
             long target_length = pm_info.getLength();
 
@@ -843,7 +872,7 @@ DiskManagerImpl
 
                           File current = data_file;
 
-                          while( !current.exists()){
+                          while( !FileUtil.exists( current )){
 
                             File    parent = current.getParentFile();
 
@@ -851,7 +880,7 @@ DiskManagerImpl
 
                                 break;
 
-                            }else if ( !parent.exists()){
+                            }else if ( !FileUtil.exists( parent )){
 
                                 current = parent;
 
@@ -930,7 +959,7 @@ DiskManagerImpl
     	DMPieceMapperFile			pm_info,
     	int							file_index,
     	File						root_dir,
-    	String					relative_file,
+    	StringInterner.FileKey		relative_file,
     	int							storage_type )
 
     	throws CacheFileManagerException
@@ -955,9 +984,9 @@ DiskManagerImpl
 
         	if ( Debug.getNestedExceptionMessage(e).contains( "volume label syntax is incorrect" )){
 
-						File target_file = FileUtil.newFile( root_dir, relative_file);
+				File target_file = FileUtil.newFile( root_dir, relative_file.toString());
 
-        		File actual_file = state.getFileLink( file_index, target_file );
+        		File actual_file = state.getFileLink( file_index );
 
         		if ( actual_file == null ){
 
@@ -972,7 +1001,7 @@ DiskManagerImpl
 
         		while( temp != null ){
 
-        			if ( temp.exists()){
+        			if ( FileUtil.exists( temp )){
 
         				break;
         			}
@@ -1014,7 +1043,7 @@ DiskManagerImpl
 
         				if ( comps.isEmpty()){
 
-        					String prefix = Base32.encode( new SHA1Simple().calculateHash( relative_file.getBytes( Constants.UTF_8 ))).substring( 0, 4 );
+        					String prefix = Base32.encode( new SHA1Simple().calculateHash( relative_file.toString().getBytes( Constants.UTF_8 ))).substring( 0, 4 );
 
         					comp = prefix + "_" + comp;
         				}
@@ -1043,7 +1072,8 @@ DiskManagerImpl
 
     private int[]
     allocateFiles(
-    	boolean[] stop_after_start )
+    	Map<DiskManagerFileInfo,Long>	file_sizes,
+    	boolean[] 						stop_after_start )
     {
     	int[] fail_result = { -1, -1, -1 };
 
@@ -1105,9 +1135,9 @@ DiskManagerImpl
 
 				DMPieceMapperFile pm_info = pm_files[i];
 
-				String relative_data_file = pm_info.getRelativeDataPath();
+				StringInterner.FileKey relative_data_file = pm_info.getRelativeDataPath();
 
-				allocation_task = relative_data_file;
+				allocation_task = relative_data_file.toString();
 
 				DiskManagerFileInfoImpl fileInfo;
 
@@ -1135,7 +1165,7 @@ DiskManagerImpl
 				}
 			}
 
-			DiskManagerFileInfoSetImpl allocated_fileset = new DiskManagerFileInfoSetImpl( allocated_files ,this );
+			DiskManagerFileInfoSetImpl allocated_fileset = new DiskManagerFileInfoSetImpl( download_manager, allocated_files ,this );
 
 			DiskManagerUtil.loadFilePriorities( download_manager, allocated_fileset );		
 			
@@ -1156,9 +1186,9 @@ DiskManagerImpl
 
                 final long target_length = pm_info.getLength();
 
-                String relative_data_file = pm_info.getRelativeDataPath();
+                StringInterner.FileKey relative_data_file = pm_info.getRelativeDataPath();
 
-                allocation_task = relative_data_file;
+                allocation_task = relative_data_file.toString();
 
                 DiskManagerFileInfoImpl fileInfo = allocated_files[i];
 
@@ -1196,7 +1226,7 @@ DiskManagerImpl
 				*/
                 
                 String      ext  = data_file.getName();
-
+                
                 if ( incomplete_suffix != null && ext.endsWith( incomplete_suffix )){
 
                 	ext = ext.substring( 0, ext.length() - incomplete_suffix.length());
@@ -1227,6 +1257,43 @@ DiskManagerImpl
                 }
 
                 fileInfo.setDownloaded(0);
+            	      
+                Boolean data_file_exists = null;	// minimise calls to .exists
+
+                	// recover incorrect incomplete file settings
+
+            	if ( incomplete_suffix != null ){
+            		
+            		String name = data_file.getName();
+            		
+            		boolean has_is = name.endsWith( incomplete_suffix );
+            		
+					if ( !skip_incomplete_file_checks &&  has_is && !( data_file_exists = FileUtil.exists( data_file ))){
+						
+	                	File test_file = FileUtil.newFile( data_file.getParentFile(), name.substring( 0, name.length() - incomplete_suffix.length()));
+	                	
+	                	if ( FileUtil.exists( test_file )){
+	                			
+	                		FileUtil.log( "Moving '" + test_file + "' to '" + data_file + "' to restore the incomplete file suffix" );
+	                		
+		                	FileUtil.renameFile( test_file, data_file );
+		                	
+		                	data_file_exists = null;
+	                	}
+					}else if ( !skip_complete_file_checks && !has_is && !( data_file_exists = FileUtil.exists(data_file))){
+   	
+						File test_file = FileUtil.newFile( data_file.getParentFile(), name + incomplete_suffix );
+	                	
+	                	if ( FileUtil.exists( test_file )){
+	                			
+	                		FileUtil.log( "Moving '" + test_file + "' to '" + data_file + "' to remove the incomplete file suffix" );
+	                		
+		                	FileUtil.renameFile( test_file, data_file );
+		                	
+		                	data_file_exists = null;
+	                	}
+					}
+            	}
 
                 CacheFile   cache_file      = fileInfo.getCacheFile();
 
@@ -1249,15 +1316,24 @@ DiskManagerImpl
 	                	notRequiredFiles++;
                 	}
                 }else{
-                	
+                	                	
                 		// delete compact files that do not contain pieces we need
                 	
-	                if (!mustExistOrAllocate && !skip_incomplete_file_checks && cache_file.exists()){
+	                if ( !mustExistOrAllocate && !skip_incomplete_file_checks ){
+	                	
+	                	if ( data_file_exists == null ){
+	                		
+	                		data_file_exists = FileUtil.exists( data_file );
+	                	}
 	
-						data_file.delete();
+	                	if ( data_file_exists ){
+	                		
+	                		data_file_exists = !data_file.delete();
+	                	}
 	                }
-	
-	                if ( skip_incomplete_file_checks || cache_file.exists() ){
+	                
+	                if ( 	skip_incomplete_file_checks || 
+	                		( data_file_exists != null?data_file_exists:FileUtil.exists( data_file ))){
 	
 	                	boolean did_allocate = false;
 	                	
@@ -1267,6 +1343,8 @@ DiskManagerImpl
 	
 	                        long    existing_length = skip_incomplete_file_checks?target_length:cache_file.getLength();
 	
+	                        file_sizes.put( fileInfo, existing_length );
+	                        
 	                        if(  existing_length > target_length ){
 	
 	                            if ( COConfigurationManager.getBooleanParameter("File.truncate.if.too.large")){
@@ -1279,6 +1357,8 @@ DiskManagerImpl
 	
 	                                Debug.out( "Existing data file length too large [" +existing_length+ ">" +target_length+ "]: " +data_file.getAbsolutePath() + ", truncating" );
 	
+	                                file_sizes.put( fileInfo, target_length );
+	                                
 	                            }else{
 	
 	                                setErrorState( "Existing data file length too large [" +existing_length+ ">" +target_length+ "]: " + data_file.getAbsolutePath() );
@@ -1303,10 +1383,12 @@ DiskManagerImpl
 		                         		return( fail_result );
 		                         	}
 		                         	
+		                         	file_sizes.put( fileInfo, target_length );
+		                         	
 		                         	did_allocate = true;
 	                        	}
 	                        }
-	                    }catch (Throwable e) {
+	                    }catch ( Throwable e ){
 	                    	Debug.out(e);
 	
 	                    	fileAllocFailed( data_file, target_length, false, e );
@@ -1349,6 +1431,8 @@ DiskManagerImpl
 	                    		return( fail_result );
 	                    	}
 	
+	                    	file_sizes.put( fileInfo, target_length );
+	                    	
 	                    }catch( Throwable e ){
 	
 	                    	fileAllocFailed( data_file, target_length, true, e );
@@ -1596,8 +1680,24 @@ DiskManagerImpl
 	        }else{
 
 	                //reserve the full file size with the OS file system
-
-	            fileInfo.getCacheFile().setLength( target_length );
+	        	
+	        	
+	        	
+	        	if ( 	alloc_strategy == DownloadManagerState.FAS_SPARSE_ZERO_LENGTH ||
+	        			enable_sparse_files && sparse_files_dont_preallocate ){
+	        	
+	        			// user doesn't like the files sitting there with 0 disk used but length set to actual
+	        			// as if they copy the file it ends up grabbing the max space (assuming target
+	        			// isn't sparse...)
+	        		
+	        		if ( existing_length < 0 ){
+	            
+	        			fileInfo.getCacheFile().setLength( 0 );
+	        		}
+	        	}else{
+	        		
+	        		fileInfo.getCacheFile().setLength( target_length);
+	        	}
 
 	            allocated += target_length;
 	        }
@@ -1862,7 +1962,7 @@ DiskManagerImpl
 	
 		                    			int	file_index = this_file.getIndex();
 	
-		                    			File link = state.getFileLink( file_index, base_file );
+		                    			File link = state.getFileLink( file_index );
 	
 		                    			if ( link != null ){
 	
@@ -1884,7 +1984,7 @@ DiskManagerImpl
 	
 		                    					File new_file = FileUtil.newFile( link.getParentFile(), new_name );
 	
-		                    					if ( !new_file.exists()){
+		                    					if ( !FileUtil.exists( new_file )){
 	
 		                    						this_file.renameFile( new_name );
 	
@@ -1929,7 +2029,7 @@ DiskManagerImpl
 	
 			                    					File new_file = FileUtil.newFile( save_location.getParentFile(), new_name );
 	
-			                    					if ( !new_file.exists()){
+			                    					if ( !FileUtil.exists( new_file )){
 	
 			                    						this_file.renameFile( new_name );
 	
@@ -1964,7 +2064,7 @@ DiskManagerImpl
 	                    		}
 	                        }catch ( Throwable e ){
 	
-	                            setFailed( this_file.getCacheFile().exists()?DiskManager.ET_WRITE_ERROR:DiskManager.ET_FILE_MISSING, "Disk access error", e );
+	                            setFailed( this_file.getCacheFile().exists()?DiskManager.ET_WRITE_ERROR:DiskManager.ET_FILE_MISSING, "Disk access error", e, false );
 	
 	                            Debug.printStackTrace(e);
 	                        }
@@ -2207,13 +2307,60 @@ DiskManagerImpl
 		return( errorType );
 	}
 
+	private boolean
+	canFailureBeIgnored(
+		Throwable	cause )
+	{
+		return( switch_to_upload_only_enable &&  DiskManagerUtil.isFileWriteException(cause));
+	}
+	
+	@Override
+	public boolean
+	isUploadOnly()
+	{
+		return( switched_to_upload_only );
+	}
+	
+	@Override
+	public void
+	rateLimitChanged()
+	{
+		if ( switched_to_upload_only ){
+		
+				// user has explicitly switched out of disabled mode
+			
+			if ( download_manager.getStats().getDownloadRateLimitBytesPerSecond() != -1 ){
+				
+				switched_to_upload_only = false;
+			}
+		}
+	}
+	
     @Override
     public void
     setFailed(
     	int					type,
         String        		reason,
-        Throwable			cause )
+        Throwable			cause,
+        boolean				can_continue )
     {
+    	if ( can_continue && canFailureBeIgnored( cause )){
+    		    			
+    		download_manager.getStats().setDownloadRateLimitBytesPerSecond( -1 );
+    		
+    		if ( !switched_to_upload_only ){
+    			
+    			switched_to_upload_only = true;
+    			
+	    		String msg = 	MessageText.getString( "download.error.upload.only", new String[]{ getDisplayName() }) +  
+	    							" (" + reason + ": " + Debug.getNestedExceptionMessage( cause ) + ")";
+	    		
+	    		Logger.log(new LogAlert(DiskManagerImpl.this, LogAlert.REPEATABLE, LogAlert.AT_WARNING, msg ));
+    		}
+    		
+    		return;
+    	}
+    	
             /**
              * need to run this on a separate thread to avoid deadlock with the stopping
              * process - setFailed tends to be called from within the read/write activities
@@ -2613,7 +2760,18 @@ DiskManagerImpl
 
         throws Exception
     {
-        resume_handler.saveResumeData( interim_save );
+    	try{
+    		resume_handler.saveResumeData( interim_save );
+    		
+    	}catch( Exception e ){
+    		
+    		if ( interim_save && canFailureBeIgnored( e )){
+    			
+    			return;
+    		}
+    		
+    		throw( e );
+    	}
     }
 
     @Override
@@ -2731,7 +2889,7 @@ DiskManagerImpl
             	  }
               }catch( Throwable e ){
             	  
-                  setFailed( DiskManager.ET_OTHER, "Resume data save fails", e );
+                  setFailed( DiskManager.ET_OTHER, "Resume data save fails", e, false );
               }
           }
       }
@@ -2941,6 +3099,8 @@ DiskManagerImpl
 			  
 			  reader.setSuspended( true );
 			  
+			  DownloadManagerState dms = download_manager.getDownloadState();
+			  
 			  boolean simple_torrent = download_manager.getTorrent().isSimpleTorrent();
 	
 			  // absolute save location does not follow links
@@ -2966,7 +3126,7 @@ DiskManagerImpl
 	
 				  File old_file = files[i].getFile(false);
 	
-				  File linked_file = FMFileManagerFactory.getSingleton().getFileLink( torrent, i, old_file );
+				  File linked_file = dms.getFileLink( i, new StringInterner.FileKey( old_file )).getFile();
 	
 				  if ( !linked_file.equals(old_file)){
 	
@@ -3119,7 +3279,7 @@ DiskManagerImpl
 					  
 					  total_size_bytes += file_lengths_to_move[i] = old_file.length();
 	
-					  if ( new_file.exists()){
+					  if ( FileUtil.exists( new_file )){
 	
 						  String msg = "" + linked_file.getName() + " already exists in MoveTo destination dir";
 	
@@ -3582,7 +3742,7 @@ DiskManagerImpl
 		File old_torrent_file = FileUtil.newFile(download_manager.getTorrentFileName());
 		File new_torrent_file = loc_change.normaliseTorrentLocation(old_torrent_file);
 
-		if (!old_torrent_file.exists()) {
+		if (!FileUtil.exists( old_torrent_file )){
             // torrent file's been removed in the meantime, just log a warning
             if (Logger.isEnabled())
                   Logger.log(new LogEvent(this, LOGID, LogEvent.LT_WARNING, "Torrent file '" + old_torrent_file.getPath() + "' has been deleted, move operation ignored" ));
@@ -3654,10 +3814,11 @@ DiskManagerImpl
 
     public static void
     deleteDataFiles(
-        TOTorrent   torrent,
-        String      torrent_save_dir,       // enclosing dir, not for deletion
-        String      torrent_save_file, 		// file or dir for torrent
-        boolean		force_no_recycle )
+    	DownloadManager	dm,
+        TOTorrent   	torrent,
+        String      	torrent_save_dir,       // enclosing dir, not for deletion
+        String      	torrent_save_file, 		// file or dir for torrent
+        boolean			force_no_recycle )
     {
         if (torrent == null || torrent_save_file == null ){
 
@@ -3667,9 +3828,11 @@ DiskManagerImpl
         try{
             if (torrent.isSimpleTorrent()){
 
+            	DownloadManagerState	dms = dm.getDownloadState();
+
                 File    target = FileUtil.newFile( torrent_save_dir, torrent_save_file );
 
-                target = FMFileManagerFactory.getSingleton().getFileLink( torrent, 0, target.getCanonicalFile());
+                target = dms.getFileLink( 0, new StringInterner.FileKey( target.getCanonicalFile())).getFile();
 
                 FileUtil.deleteWithRecycle( target, force_no_recycle );
 
@@ -3693,7 +3856,7 @@ DiskManagerImpl
 
         				// only delete the dir if there's only this torrent's files in it!
 
-        			int numDataFiles = countDataFiles( torrent, torrent_save_dir, torrent_save_file );
+        			int numDataFiles = countDataFiles( dm, torrent, torrent_save_dir, torrent_save_file );
         			
         			if ( countFiles( FileUtil.newFile(dir), numDataFiles) == numDataFiles){
 
@@ -3706,7 +3869,7 @@ DiskManagerImpl
             	
     			if ( !deleted ){
     					
-    				deleteDataFileContents( torrent, torrent_save_dir, torrent_save_file, force_no_recycle );
+    				deleteDataFileContents( dm, torrent, torrent_save_dir, torrent_save_file, force_no_recycle );
     			}
             }
         }catch( Throwable e ){
@@ -3750,15 +3913,18 @@ DiskManagerImpl
 	 */
     private static int
     countDataFiles(
-        TOTorrent torrent,
-        String torrent_save_dir,
-        String torrent_save_file )
+    	DownloadManager	dm,
+        TOTorrent		torrent,
+        String			torrent_save_dir,
+        String			torrent_save_file )
     {
         try{
             int res = 0;
 
             LocaleUtilDecoder locale_decoder = LocaleTorrentUtil.getTorrentEncoding( torrent );
 
+            DownloadManagerState dms = dm.getDownloadState();
+            
             TOTorrentFile[] files = torrent.getFiles();
 
             for (int i=0;i<files.length;i++){
@@ -3778,7 +3944,7 @@ DiskManagerImpl
 
                 file = file.getCanonicalFile();
 
-                File linked_file = FMFileManagerFactory.getSingleton().getFileLink( torrent, i, file );
+                File linked_file = dms.getFileLink( i, new StringInterner.FileKey( file )).getFile();
 
                 boolean skip = false;
 
@@ -3790,7 +3956,7 @@ DiskManagerImpl
                     }
                 }
 
-                if ( !skip && file.exists() && !file.isDirectory()){
+                if ( !skip && FileUtil.exists( file ) && !file.isDirectory()){
 
                     res++;
                 }
@@ -3808,21 +3974,23 @@ DiskManagerImpl
 
     private static void
     deleteDataFileContents(
-        TOTorrent torrent,
-        String torrent_save_dir,
+    	DownloadManager	dm,
+        TOTorrent 	torrent,
+        String 		torrent_save_dir,
         String 		torrent_save_file,
         boolean		force_no_recycle )
 
             throws TOTorrentException, UnsupportedEncodingException, LocaleUtilEncodingException
     {
+    	DownloadManagerState	dms = dm.getDownloadState();
+    	    	
     	LocaleUtilDecoder locale_decoder = LocaleTorrentUtil.getTorrentEncoding( torrent );
 
     	TOTorrentFile[] files = torrent.getFiles();
 
     	File root_path_file = FileUtil.newFile( torrent_save_dir, torrent_save_file );
-
-    	FMFileManager fm_factory = FMFileManagerFactory.getSingleton();
-    	boolean has_links = fm_factory.hasLinks(torrent);
+    	
+    	boolean has_links = dms.getFileLinks().size() > 0;
 
     	if (!has_links) {
     		if	(!root_path_file.isDirectory()) {
@@ -3864,7 +4032,7 @@ DiskManagerImpl
             boolean delete;
 
             if (has_links) {
-            	File linked_file = fm_factory.getFileLink( torrent, i, file );
+            	File linked_file = dms.getFileLink( i, new StringInterner.FileKey( file )).getFile();
 
             	if ( linked_file == file ){
 
@@ -3898,7 +4066,7 @@ DiskManagerImpl
             	delete = true;
             }
 
-            if ( delete && file.exists() && !file.isDirectory()){
+            if ( delete && FileUtil.exists( file ) && !file.isDirectory()){
 
                 try{
                     FileUtil.deleteWithRecycle( file, force_no_recycle );
@@ -3968,22 +4136,27 @@ DiskManagerImpl
   {
       DownloadManagerState  state = download_manager.getDownloadState();
 
-      Map   details = new HashMap();
+      Map   new_map = new HashMap();
 
       List  downloaded = new ArrayList();
 
-      details.put( "downloaded", downloaded );
+      new_map.put( "downloaded", downloaded );
 
       for (int i=0;i<files.length;i++){
 
           downloaded.add( new Long( files[i].getDownloaded()));
       }
 
-      state.setMapAttribute( DownloadManagerState.AT_FILE_DOWNLOADED, details );
+      Map old_map = state.getMapAttribute( DownloadManagerState.AT_FILE_DOWNLOADED );
 
-      if ( persist ){
-
-    	  state.save( interim );
+      if ( !BEncoder.mapsAreIdentical(new_map, old_map)){
+    	  
+	      state.setMapAttribute( DownloadManagerState.AT_FILE_DOWNLOADED, new_map );
+	
+	      if ( persist ){
+	
+	    	  state.save( interim );
+	      }
       }
   }
 
@@ -4124,20 +4297,6 @@ DiskManagerImpl
         }
 
         return( getStorageTypes( download_manager )[fileIndex]);
-    }
-
-    public static void
-    setFileLinks(
-        DownloadManager         download_manager,
-        LinkFileMap    			links )
-    {
-        try{
-            CacheFileManagerFactory.getSingleton().setFileLinks( download_manager.getTorrent(), links );
-
-        }catch( Throwable e ){
-
-            Debug.printStackTrace(e);
-        }
     }
 
     /* (non-Javadoc)

@@ -283,6 +283,7 @@ DiskManagerRecheckScheduler
 			CoreOperationTask task =
 				new CoreOperationTask()
 				{
+					@Override
 					public String
 					getName()
 					{
@@ -296,10 +297,19 @@ DiskManagerRecheckScheduler
 						return( helper.getDownload());
 					}
 					
+					@Override
 					public ProgressCallback
 					getProgressCallback()
 					{
 						return( progress );
+					}
+					
+					@Override
+					public boolean 
+					runOperation(
+						CoreOperation operation)
+					{
+						return( true );
 					}
 				};
 				
@@ -362,11 +372,11 @@ DiskManagerRecheckScheduler
 				
 			}else{
 				
-					// limit to 32MB
+					// limit to 64MB or one if larger
 				
-				int num = 32*1024*1024/piece_length;
+				int num = 64*1024*1024/piece_length;
 				
-				return( Math.min( 8, num ));
+				return( Math.max( Math.min( 8, num ), 1 ));
 			}
 		}
 
@@ -404,6 +414,12 @@ DiskManagerRecheckScheduler
 		releaseSlot()
 		{
 			slot_sem.release();
+		}
+		
+		public int
+		getSlotConcurrency()
+		{
+			return( getPieceConcurrency());
 		}
 		
 		public boolean

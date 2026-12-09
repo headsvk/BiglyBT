@@ -84,7 +84,7 @@ public class ConfigSectionTrackerServer
 		StringParameterImpl tracker_ip = new StringParameterImpl(SCFG_TRACKER_IP,
 				"ConfigView.section.tracker.ip");
 		add(tracker_ip);
-		tracker_ip.setWidthInCharacters(12);
+		tracker_ip.setWidthInCharacters(50);
 
 		if (cbIPChecker != null) {
 			ActionParameterImpl check_button = new ActionParameterImpl(null,
@@ -400,14 +400,15 @@ When creating a torrent to host using SSL, check the SSL checkbox on the "create
 		add(enable_udp);
 
 		// row
-
+		/*
 		IntParameterImpl udp_version = new IntParameterImpl(
 				ICFG_TRACKER_PORT_UDP_VERSION, "ConfigView.section.tracker.udpversion");
 		add(udp_version);
 		udp_version.setIndent(1, true);
 
 		enable_udp.addEnabledOnSelection(udp_version);
-
+		*/
+		
 		// row
 
 		add(new BooleanParameterImpl(BCFG_TRACKER_COMPACT_ENABLE,

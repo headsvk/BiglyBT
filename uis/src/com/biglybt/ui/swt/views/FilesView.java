@@ -31,6 +31,7 @@ import org.eclipse.swt.layout.*;
 import org.eclipse.swt.widgets.*;
 
 import com.biglybt.core.config.COConfigurationManager;
+import com.biglybt.core.config.ConfigKeys;
 import com.biglybt.core.config.ParameterListener;
 import com.biglybt.core.disk.DiskManager;
 import com.biglybt.core.disk.DiskManagerFileInfo;
@@ -46,11 +47,11 @@ import com.biglybt.core.tag.Taggable;
 import com.biglybt.core.torrent.TOTorrent;
 import com.biglybt.core.torrent.TOTorrentFile;
 import com.biglybt.core.util.*;
+import com.biglybt.core.util.StringInterner.FileKey;
 import com.biglybt.pifimpl.local.utils.FormattersImpl;
 import com.biglybt.ui.UIFunctions;
 import com.biglybt.ui.UIFunctionsManager;
 import com.biglybt.ui.common.table.*;
-import com.biglybt.ui.common.table.TableViewFilterCheck.TableViewFilterCheckEx;
 import com.biglybt.ui.common.table.impl.TableColumnManager;
 import com.biglybt.ui.common.viewtitleinfo.ViewTitleInfo;
 import com.biglybt.ui.common.viewtitleinfo.ViewTitleInfoManager;
@@ -77,6 +78,7 @@ import com.biglybt.ui.swt.views.tableitems.mytorrents.AlertsItem;
 import com.biglybt.ui.swt.views.utils.ManagerUtils;
 import com.biglybt.util.DLReferals;
 import com.biglybt.util.DataSourceUtils;
+import com.biglybt.util.MapUtils;
 import com.biglybt.util.PlayUtils;
 
 import com.biglybt.pif.ui.tables.TableManager;
@@ -94,7 +96,7 @@ public class FilesView
 	implements TableDataSourceChangedListener, TableSelectionListener,
 	TableViewSWTMenuFillListener, TableRefreshListener, TableExpansionChangeListener,
 	DownloadManagerListener,
-	TableLifeCycleListener, TableViewFilterCheckEx<DiskManagerFileInfo>, KeyListener, ParameterListener,
+	TableLifeCycleListener, TableViewFilterCheck<DiskManagerFileInfo>, KeyListener, ParameterListener,
 	UISWTViewCoreEventListener, ViewTitleInfo
 {
 	private static final Object	KEY_DM_TREE_STATE 		= new Object();
@@ -106,52 +108,64 @@ public class FilesView
 	public static final Class<com.biglybt.pif.disk.DiskManagerFileInfo> PLUGIN_DS_TYPE = com.biglybt.pif.disk.DiskManagerFileInfo.class;
 	boolean refreshing = false;
 
-  private static TableColumnCore[] basicItems = {
-    new NameItem(),
-    new PathItem(),
-    new PathNameItem(),
-    new SizeItem(),
-    new SizeBytesItem(),
-    new DoneItem(),
-    new PercentItem(),
-    new FirstPieceItem(),
-    new LastPieceItem(),
-    new PieceCountItem(),
-    new RemainingPiecesItem(),
-    new PiecesDoneAndCountItem(),
-    new ProgressGraphItem(),
-    new ModeItem(),
-    new PriorityItem(),
-    new StorageTypeItem(),
-    new FileExtensionItem(),
-    new FileIndexItem(),
-    new TorrentRelativePathItem(),
-    new FileCRC32Item(),
-    new FileMD5Item(),
-    new FileSHA1Item(),
-    new TorrentV2RootHashItem(),
-    new FileAvailabilityItem(),
-    new AlertsItem(  TableManager.TABLE_TORRENT_FILES ),
-    new FileReadSpeedItem(),
-    new FileWriteSpeedItem(),
-    new FileETAItem(),
-    new RelocatedItem(),
-	  new FileModifiedItem(),
-	  new FileCreationItem(),
-    new DownloadNameItem(),
-  };
+	private static TableColumnCore[] getBasicItems(String tableID )
+	{
+		return new TableColumnCore[]{
+	
+			new NameItem(tableID),
+			new PathItem(tableID),
+			new PathNameItem(tableID),
+			new SizeItem(tableID),
+			new SizeBytesItem(tableID),
+			new DoneItem(tableID),
+			new PercentItem(tableID),
+			new RemainingItem(tableID),
+			new FirstPieceItem(tableID),
+			new LastPieceItem(tableID),
+			new PieceCountItem(tableID),
+			new RemainingPiecesItem(tableID),
+			new PiecesDoneAndCountItem(tableID),
+			new ProgressGraphItem(tableID),
+			new ModeItem(tableID),
+			new PriorityItem(tableID),
+			new StorageTypeItem(tableID),
+			new FileExtensionItem(tableID),
+			new FileIndexItem(tableID),
+			new FileIndexPlus1Item(tableID),
+			new TorrentRelativePathItem(tableID),
+			new FileCRC32Item(tableID),
+			new FileMD5Item(tableID),
+			new FileSHA1Item(tableID),
+			new TorrentV2RootHashItem(tableID),
+			new FileAvailabilityItem(tableID),
+			new AlertsItem(tableID),
+			new FileReadSpeedItem(tableID),
+			new FileWriteSpeedItem(tableID),
+			new FileETAItem(tableID),
+			new RelocatedItem(tableID),
+			new FileModifiedItem(tableID),
+			new FileCreationItem(tableID),
+			new DownloadNameItem(tableID),
+		};
+	}
 
-  static{
-	TableColumnManager tcManager = TableColumnManager.getInstance();
-
-	tcManager.setDefaultColumnNames( TableManager.TABLE_TORRENT_FILES, basicItems );
-  }
+	private static final Map<String,TableColumnCore[]>	basicItemsMap = new HashMap<>();
+	
 
   public static final String MSGID_PREFIX = "FilesView";
 
+  private String view_sub_id;
+
+  private String
+  getViewKey()
+  {
+  	return( view_sub_id != null ? MSGID_PREFIX + "." + view_sub_id : MSGID_PREFIX );
+  }
+  
   private DownloadManager[] managers = new DownloadManager[0];
 
   public boolean hide_dnd_files;
+  public boolean hide_pad_files;
   public boolean tree_view;
 
   private boolean viewActive;
@@ -169,6 +183,8 @@ public class FilesView
 	Button btnTreeView;
 	BufferedLabel lblHeader;
 
+	BubbleTextBox bubbleTextBox;
+	
 	private boolean	disableTableWhenEmpty	= true;
 	private Object datasource;
 	private Tag[] tags;
@@ -186,13 +202,37 @@ public class FilesView
 	public TableViewSWT<DiskManagerFileInfo> initYourTableView() {
 		registerPluginViews();
 
+		String table_id = TableManager.TABLE_TORRENT_FILES;
+		
+		if ( view_sub_id != null ){
+			
+			table_id = Utils.createSubViewID(table_id, view_sub_id );
+		}
+		
+		TableColumnCore[] basicItems;
+		
+		synchronized( basicItemsMap ){
+			basicItems = basicItemsMap.get( table_id );
+			
+			if ( basicItems == null ){
+				
+				basicItems = getBasicItems(table_id);
+				
+				basicItemsMap.put( table_id, basicItems );
+				
+				TableColumnManager tcManager = TableColumnManager.getInstance();
+
+				tcManager.setDefaultColumnNames( table_id, basicItems );
+			}
+		}
+		
 		tv = TableViewFactory.createTableViewSWT(PLUGIN_DS_TYPE,
-				TableManager.TABLE_TORRENT_FILES, getTextPrefixID(), basicItems,
+				table_id, getTextPrefixID(), basicItems,
 				"firstpiece", SWT.MULTI | SWT.FULL_SELECTION | SWT.VIRTUAL);
 		
 		tv.setExpandEnabled( true );
 		
-		basicItems = new TableColumnCore[0];
+		//basicItems = new TableColumnCore[0];
 
 		tv.addTableDataSourceChangedListener(this, true);
 		tv.addRefreshListener(this, true);
@@ -316,7 +356,7 @@ public class FilesView
 		
 		lblHeader = new BufferedLabel(cTop, SWT.CENTER | ( Constants.isLinux?0: SWT.DOUBLE_BUFFERED));
 
-		BubbleTextBox bubbleTextBox = new BubbleTextBox(cTop, SWT.BORDER | SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL | SWT.SINGLE);
+		bubbleTextBox = new BubbleTextBox(cTop, SWT.BORDER | SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL | SWT.SINGLE);
 		Composite mainBubbleWidget = bubbleTextBox.getMainWidget();
 
 		FormData fd = new FormData();
@@ -402,8 +442,12 @@ public class FilesView
 
   // @see TableDataSourceChangedListener#tableDataSourceChanged(java.lang.Object)
 	@Override
-	public void tableDataSourceChanged(Object newDataSource) {
+	public void 
+	tableDataSourceChanged(
+		Object newDataSource) 
+	{
 		Tag[] newTags = DataSourceUtils.getTags(newDataSource);
+		
 		DownloadManager[] newManagers = DataSourceUtils.getDMs(newDataSource);
 		
 		if ( Arrays.deepEquals( newTags, tags ) && Arrays.equals( newManagers, managers )){
@@ -425,9 +469,13 @@ public class FilesView
 		}
 
 		DownloadManager[] oldManagers = managers;
+		
 		managers = newManagers;
+		
 		tags = newTags;
+		
 		datasource = newDataSource;
+		
 		ViewTitleInfoManager.refreshTitleInfo(this);
 		
 		if (tags != null && tags.length > 0) {
@@ -471,8 +519,80 @@ public class FilesView
 		
 		addManagerListeners( managers );
 
-		if (!tv.isDisposed()) {
+		if (!tv.isDisposed()){
+			
+			String	overall_filter	= null;
+			boolean	overall_regex	= false;
+			boolean has_clash		= false;
+			
+			for ( DownloadManager manager: managers ){
+				
+				DownloadManagerState state = manager.getDownloadState();
+				
+				Map<String,Map<String,Object>> map = (Map<String,Map<String,Object>>)state.getMapAttribute( DownloadManagerState.AT_VIEW_FILTERS );
 
+				String	filter	= null;
+				boolean	regex	= false;
+				
+				if ( map != null ){
+					
+					Map<String,Object> view = map.get( getViewKey() );
+					
+					if ( view != null ){
+						
+						filter	= MapUtils.getMapString( view, "filter", null );
+						regex	= MapUtils.getMapBoolean( view, "regex", false );
+					}
+				}
+				
+				if ( filter == null ){
+					
+					if ( overall_filter != null ){
+						
+						has_clash = true;
+						
+						break;
+					}
+					
+					overall_filter = null;
+										
+				}else if ( overall_filter == null ){
+					
+					if ( !has_clash ){
+					
+						overall_filter	= filter;
+						overall_regex	= regex;
+					}
+					
+				}else{
+					
+					if ( !overall_filter.equals( filter ) || overall_regex != regex ){
+						
+						overall_filter = null;
+						
+						has_clash = true;
+						
+						break;
+					}
+				}
+			}
+			
+			if ( has_clash || overall_filter == null ){
+			
+				bubbleTextBox.setState( "", false );
+				
+			}else{
+				
+				bubbleTextBox.setState( overall_filter, overall_regex );
+				
+					// we need this here to force the filter changes to be current otherwise
+					// you get an annoying table update without the filter applied first 
+					// this is caused by the various async crap in place to rate-limit
+					// filter changes
+				
+				tv.refilter();
+			}
+						
 			if (tree_view) {
 				tv.removeAllTableRows();
 				current_root = null;
@@ -554,7 +674,12 @@ public class FilesView
 			DiskManagerFileInfo file = (DiskManagerFileInfo)selected;
 			
 			DownloadManager dm = file.getDownloadManager();
-						
+					
+			if ( dm == null ){
+				
+				continue;	// root of multi-download view, for example
+			}
+			
 			Set<Integer> sel = sel_map.get( dm );
 			
 			if ( sel == null ){
@@ -740,12 +865,60 @@ public class FilesView
 		
 		return( null );
 	}
+		
+	private Map<Object,Object>	filter_cache;
+	
+	public void 
+	setRefilterCache( 
+		Map<Object,Object> cache )
+	{
+		filter_cache = cache;
+	}
 	
 	@Override
 	public boolean
 	filterCheck(
 		DiskManagerFileInfo ds, String filter, boolean regex, boolean confusable )
-	{
+	{	
+		Map<Object,Object> cache = filter_cache;
+		
+		if ( cache != null ){
+			
+			Boolean[] entry = (Boolean[])cache.get( ds );
+			
+			if ( entry != null ){
+				
+				Boolean r = entry[confusable?0:1];
+				
+				if ( r != null ){
+					
+					return( r );
+				}
+			}
+		}
+		
+		boolean result = filterCheckSupport( ds, filter, regex, confusable );
+		
+		if ( cache != null ){
+			
+			Boolean[] entry = (Boolean[])cache.get( ds );
+
+			if ( entry == null ){
+				
+				entry = new Boolean[2];
+				
+				cache.put( ds, entry );
+			}
+			
+			entry[confusable?0:1] = result;
+		}
+		
+		return( result );
+	}
+	private boolean
+	filterCheckSupport(
+		DiskManagerFileInfo ds, String filter, boolean regex, boolean confusable )
+	{	
 		if ( hide_dnd_files ){
 			
 			if ( ds.isSkipped()){
@@ -769,6 +942,14 @@ public class FilesView
 					return( false );
 				}
 			}
+		}else if ( hide_pad_files ){
+			
+			TOTorrentFile tf = ds.getTorrentFile();
+			
+			if ( tf != null && tf.isPadFile()){
+				
+				return( false );
+			}
 		}
 
 		if ( filter == null || filter.length() == 0 ){
@@ -785,10 +966,30 @@ public class FilesView
 		}
 
 		if ( tree_view && ds instanceof FilesViewNodeInner ){
+						
+			List<FilesViewTreeNode> kids = ((FilesViewNodeInner)ds).getKids();
 			
-				// don't filter intermediate tree nodes
+			boolean visible = false;
 			
-			return( true );
+			for ( FilesViewTreeNode kid: kids ){
+				
+				if ( kid instanceof DiskManagerFileInfo ){
+				
+					if ( filterCheck((DiskManagerFileInfo)kid, filter, regex, confusable )){
+						
+						visible = true;
+						
+						break;
+					}
+				}else{
+					
+					visible = true;
+					
+					break;
+				}
+			}
+			
+			return( visible );
 		}
 		
 		if ( confusable ){
@@ -829,20 +1030,63 @@ public class FilesView
 		}
 	}
 
+	private String	last_filter_str = "";
+	private boolean	last_filter_regex;
+
 	@Override
 	public void 
 	filterSet(
-		String filter )
+		String 		filter,
+		boolean		regex )
 	{
+		if ( !filter.equals( last_filter_str ) || regex != last_filter_regex ){
+			
+			for ( DownloadManager manager: managers ){
+				
+				DownloadManagerState state = manager.getDownloadState();
+				
+				Map<String,Map<String,Object>> map = (Map<String,Map<String,Object>>)state.getMapAttribute( DownloadManagerState.AT_VIEW_FILTERS );
+				
+				if ( map == null ){
+					
+					map = new HashMap<>();
+					
+				}else{
+					
+					map = new HashMap<>( map );
+				}
+				
+				Map<String,Object> view = map.get( getViewKey() );
+				
+				if ( view == null ){
+					
+					view = new HashMap<>();
+					
+					map.put( getViewKey(), view );
+				}
+				
+				MapUtils.setMapString( view, "filter", filter);
+				
+				MapUtils.setMapBoolean( view,"regex", regex );
+				
+				state.setMapAttribute( DownloadManagerState.AT_VIEW_FILTERS, map );
+			}
+			
+			last_filter_str		= filter;
+			last_filter_regex	= regex;
+		}
+		
 		col_filter_helper.filterSet(filter);
 	}
 	
 
-	/* (non-Javadoc)
-	 * @see TableViewFilterCheck.TableViewFilterCheckEx#viewChanged(TableView)
-	 */
+	private boolean update_header_pending;
+
 	@Override
 	public void viewChanged(TableView<DiskManagerFileInfo> view) {
+		if ( update_header_pending ){
+			return;
+		}
 		updateHeader();
 	}
 
@@ -1026,29 +1270,41 @@ public class FilesView
 		int								action,
 		boolean							test_only )
 	{
-		TableRowCore[] tv_rows = tv.getRowsAndSubRows(true);
-		
-		Map<FilesViewNodeInner,TableRowCore>	node_to_row_map = new HashMap<>();
-		
-		for ( TableRowCore tv_row: tv_rows ){
-			
-			DiskManagerFileInfo ds_file = (DiskManagerFileInfo)tv_row.getDataSource(true);
-			
-			if ( ds_file instanceof FilesViewNodeInner ){
-								
-				node_to_row_map.put((FilesViewNodeInner)ds_file, tv_row );	
-			}
+		if ( !Utils.isSWTThread()){
+			Debug.out("eh?");
 		}
-		
-		for ( FilesViewNodeInner node: nodes ){
+		try{
+			update_header_pending = true;
 			
-			if ( doTreeAction( node_to_row_map, node, action, true, test_only )){
+			TableRowCore[] tv_rows = tv.getRowsAndSubRows(true);
+			
+			Map<FilesViewNodeInner,TableRowCore>	node_to_row_map = new HashMap<>();
+			
+			for ( TableRowCore tv_row: tv_rows ){
 				
-				if ( test_only ){
-					
-					return( true );
+				DiskManagerFileInfo ds_file = (DiskManagerFileInfo)tv_row.getDataSource(true);
+				
+				if ( ds_file instanceof FilesViewNodeInner ){
+									
+					node_to_row_map.put((FilesViewNodeInner)ds_file, tv_row );	
 				}
 			}
+			
+			for ( FilesViewNodeInner node: nodes ){
+				
+				if ( doTreeAction( node_to_row_map, node, action, true, test_only )){
+					
+					if ( test_only ){
+						
+						return( true );
+					}
+				}
+			}
+		}finally{
+			
+			update_header_pending = false;
+			
+			updateHeader();
 		}
 		
 		return( false );
@@ -1167,6 +1423,10 @@ public class FilesView
 			
 			List<DiskManagerFileInfo> inner_files = new ArrayList<>();
 			
+				// structure map is used when renaming (moving) an inner node so that
+				// the rename code knows where in the hierarchy to apply the actual rename to
+				// For example, if we rename a/b/c/d/e.gif at inner node "c" we pass in "a/b/c"
+			
 			Map<DiskManagerFileInfo,String>	structure_map = new HashMap<>();
 			
 			for ( int i=0;i<data_sources.length;i++ ){
@@ -1178,10 +1438,8 @@ public class FilesView
 					FilesView.FilesViewNodeInner inner = (FilesView.FilesViewNodeInner )file;
 				
 					List<DiskManagerFileInfo> temp = inner.getFiles( true );
-					
-					FilesView.FilesViewNodeInner parent = inner.getParent();
-					
-					String path = parent==null?"":parent.getPath();
+										
+					String path = inner.getNodePath();
 					
 					for ( DiskManagerFileInfo f: temp ){
 						
@@ -1395,9 +1653,11 @@ public class FilesView
 			case EVENT_TABLELIFECYCLE_INITIALIZED: {
 				createDragDrop();
 
-				hide_dnd_files = COConfigurationManager.getBooleanParameter(
-						"FilesView.hide.dnd");
-				COConfigurationManager.addParameterListener("FilesView.hide.dnd", this);
+				hide_dnd_files = COConfigurationManager.getBooleanParameter("FilesView.hide.dnd");
+				hide_pad_files = COConfigurationManager.getBooleanParameter(ConfigKeys.File.BCFG_HIDE_PADDING_FILES);
+				COConfigurationManager.addParameterListener(
+					new String[]{ "FilesView.hide.dnd", ConfigKeys.File.BCFG_HIDE_PADDING_FILES }, 
+					this);
 				
 				addManagerListeners( managers );
 				
@@ -1405,10 +1665,13 @@ public class FilesView
 			}
 
 			case EVENT_TABLELIFECYCLE_DESTROYED: {
-				COConfigurationManager.removeParameterListener("FilesView.hide.dnd",
-						this);
+				COConfigurationManager.removeParameterListeners(
+					new String[]{ "FilesView.hide.dnd", ConfigKeys.File.BCFG_HIDE_PADDING_FILES },
+					this);
 
 				removeManagerListeners( managers );
+				
+				tree_file_map.clear();
 				
 				break;
 			}
@@ -1500,12 +1763,28 @@ public class FilesView
 
 	@Override
 	public boolean eventOccurred(UISWTViewEvent event) {
-		boolean b = super.eventOccurred(event);
-		if (event.getType() == UISWTViewEvent.TYPE_FOCUSGAINED) {
-	    updateSelectedContent();
-		} else if (event.getType() == UISWTViewEvent.TYPE_FOCUSLOST) {
-			SelectedContentManager.clearCurrentlySelectedContent();
+		int type = event.getType();
+
+		if ( type == UISWTViewEvent.TYPE_INITIALIZE ){
+			
+			view_sub_id = event.getView().getViewSubID();
 		}
+		
+		boolean b = super.eventOccurred(event);
+				
+		if ( type == UISWTViewEvent.TYPE_SHOWN) {
+	    
+			updateSelectedContent();
+			
+		} else if ( type == UISWTViewEvent.TYPE_HIDDEN) {
+			
+			SelectedContentManager.clearCurrentlySelectedContent();
+			
+		}else if ( type == UISWTViewEvent.TYPE_DESTROY ){
+			
+			col_filter_helper = null;
+		}
+		
 		return b;
 	}
 
@@ -1609,6 +1888,12 @@ public class FilesView
 					}
 				});
 			}
+			if (tv == null || tv.isDisposed()) {
+				return;
+			}
+			tv.refilter();
+		}else if (parameterName.equals(ConfigKeys.File.BCFG_HIDE_PADDING_FILES)){
+			hide_pad_files = COConfigurationManager.getBooleanParameter(parameterName);
 			if (tv == null || tv.isDisposed()) {
 				return;
 			}
@@ -1914,7 +2199,7 @@ public class FilesView
 
 				int uid = 0;
 				
-				FilesViewNodeInner root = current_root = new FilesViewNodeInner( dm, uid, dm.getDisplayName(), "", null );
+				FilesViewNodeInner root = current_root = new FilesViewNodeInner( dm, uid, dm.getDisplayName(), new StringInterner.FileKey( "" ), null );
 
 				synchronized( tree_file_map ){
 					
@@ -1955,7 +2240,7 @@ public class FilesView
 	
 						int	pos = 0;
 					
-						String subfolder = "";
+						StringInterner.DirKey subfolder = new StringInterner.DirKey( "" );
 						
 						while( true ){
 	
@@ -1996,10 +2281,13 @@ public class FilesView
 								}
 								
 								if ( subfolder.isEmpty()){
-									subfolder = bit;
+																		
+									subfolder = new StringInterner.DirKey( bit );
 								}else{
-									subfolder += file_separator + bit;
+									
+									subfolder = new StringInterner.DirKey( subfolder, bit );
 								}
+								
 								node = n;
 							}
 						}
@@ -2049,7 +2337,7 @@ public class FilesView
 
 				synchronized( tree_file_map ){
 				
-					current_root = new FilesViewNodeInner( null, -1,  MessageText.getString( "label.downloads" ), "", null );
+					current_root = new FilesViewNodeInner( null, -1,  MessageText.getString( "label.downloads" ), new StringInterner.FileKey( "" ), null );
 
 					tree_file_map.clear();
 						
@@ -2063,7 +2351,7 @@ public class FilesView
 						
 						int uid = 0;
 	
-						FilesViewNodeInner root =  new FilesViewNodeInner( dm, uid, "(" + num + ") " + dm.getDisplayName(), "", current_root );
+						FilesViewNodeInner root =  new FilesViewNodeInner( dm, uid, "(" + num + ") " + dm.getDisplayName(), new StringInterner.FileKey( "" ), current_root );
 		
 						Map<Integer,Boolean>	expansion_state;
 						
@@ -2102,7 +2390,7 @@ public class FilesView
 		
 							int	pos = 0;
 						
-							String subfolder = "";
+							StringInterner.DirKey subfolder = new StringInterner.DirKey( "" );
 							
 							while( true ){
 		
@@ -2143,9 +2431,12 @@ public class FilesView
 									}
 									
 									if ( subfolder.isEmpty()){
-										subfolder = bit;
+																			
+										subfolder = new StringInterner.DirKey( bit );
+										
 									}else{
-										subfolder += file_separator + bit;
+										
+										subfolder = new StringInterner.DirKey( subfolder, bit );
 									}
 									
 									node = n;
@@ -2203,6 +2494,10 @@ public class FilesView
 		public List<FilesViewTreeNode>
 		getKids();
 		
+		public void
+		getLeaves(
+			List<FilesViewNodeLeaf>		leaves );
+		
 		public int
 		getDepth();
 		
@@ -2258,7 +2553,7 @@ public class FilesView
 		private final DownloadManager						dm;
 		private final int									uid;
 		private final String								node_name;
-		private final String								node_path;
+		private final StringInterner.FileKey				node_path;
 		private final FilesViewNodeInner					parent;
 		private final Map<String,FilesViewTreeNode>			kids = new TreeMap<>( tree_comp );
 		
@@ -2272,12 +2567,12 @@ public class FilesView
 			DownloadManager			_dm,
 			int						_uid,
 			String					_node_name,
-			String					_node_path,
+			StringInterner.FileKey	_node_path,
 			FilesViewNodeInner		_parent )
 		{
 			dm			= _dm;
 			uid			= _uid;
-			node_name	= _node_name;
+			node_name	= StringInterner.intern( _node_name );
 			node_path	= _node_path;
 			parent		= _parent;
 		}
@@ -2363,9 +2658,9 @@ public class FilesView
 		}
 
 		protected String
-		getPath()
+		getNodePath()
 		{
-			return( node_path );
+			return( node_path.toString() + File.separator + node_name );
 		}
 		
 		@Override
@@ -2419,12 +2714,31 @@ public class FilesView
 		setSkipped(
 			boolean b )
 		{	
-			for ( FilesViewTreeNode kid: kids.values()){
+			List<FilesViewNodeLeaf>	leaves = new ArrayList<>();
+			
+			getLeaves( leaves );
+			
+			List<DiskManagerFileInfo>	delegates = new ArrayList<>( leaves.size());
+			
+			for ( FilesViewNodeLeaf l: leaves ){
 				
-				kid.setSkipped( b );
+				delegates.add( l.getTarget());
 			}
+			
+			ManagerUtils.setFilesSkipped( delegates, b );
 		}
 
+		@Override
+		public void
+		getLeaves(
+			List<FilesViewNodeLeaf>	result )
+		{
+			for ( FilesViewTreeNode kid: kids.values()){
+				
+				kid.getLeaves( result );
+			}
+		}
+		
 		@Override
 		public Boolean 
 		isSkipping()
@@ -2690,9 +3004,23 @@ public class FilesView
 		public File
 		getFile( boolean follow_link )
 		{
-			return( node_path.isEmpty()?new File(node_name):new File( node_path, node_name ));
+			return( node_path.isEmpty()?new File(node_name):new File( node_path.getFile(), node_name ));
 		}
 
+		@Override
+		public String
+		getFileName( boolean follow_link )
+		{
+			return( node_path.getName());
+		}
+		
+		public FileKey 
+		getFileKey(
+			boolean follow_link )
+		{
+			return( node_path );
+		}
+		
 		@Override
 		public TOTorrentFile
 		getTorrentFile()
@@ -2808,6 +3136,14 @@ public class FilesView
 		getKids()
 		{
 			return( Collections.emptyList());
+		}
+		
+		@Override
+		public void
+		getLeaves(
+			List<FilesViewNodeLeaf>	result )
+		{
+			result.add( this );
 		}
 		
 		@Override
@@ -3023,7 +3359,21 @@ public class FilesView
 		{
 			return( delegate.getFile(follow_link));
 		}
+		
+		@Override
+		public String
+		getFileName( boolean follow_link )
+		{
+			return( delegate.getFileName( follow_link ));
+		}
 
+		public FileKey 
+		getFileKey(
+			boolean follow_link )
+		{
+			return( delegate.getFileKey(follow_link));
+		}
+		
 		@Override
 		public TOTorrentFile
 		getTorrentFile()
@@ -3202,6 +3552,7 @@ public class FilesView
 		return( temp );
 	}
 	  
+	/*
 	private boolean doAllExist(DiskManagerFileInfo[] files) {
 		for (DiskManagerFileInfo fileinfo : files) {
 			if (tv.isFiltered(fileinfo)) {
@@ -3220,5 +3571,5 @@ public class FilesView
 		}
 		return true;
 	}
-
+	*/
 }

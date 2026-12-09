@@ -44,9 +44,11 @@ import com.biglybt.core.internat.LocaleTorrentUtil;
 import com.biglybt.core.internat.LocaleUtilDecoder;
 import com.biglybt.core.internat.MessageText;
 import com.biglybt.core.logging.LogRelation;
+import com.biglybt.core.lws.LWSTorrent;
 import com.biglybt.core.proxy.AEProxyFactory;
 import com.biglybt.core.proxy.AEProxyFactory.PluginProxy;
 import com.biglybt.core.torrent.*;
+import com.biglybt.core.torrent.TOTorrentFactory.TorrentDataHolder;
 import com.biglybt.pif.utils.resourcedownloader.ResourceDownloader;
 import com.biglybt.pifimpl.local.utils.resourcedownloader.ResourceDownloaderFactoryImpl;
 import com.biglybt.util.MapUtils;
@@ -408,7 +410,7 @@ TorrentUtils
 				// have to go to byte-array level when cloning otherwise nested Map entries end up being shared between
 				// the original and the clone...
 			
-			return( TOTorrentFactory.deserialiseFromBEncodedByteArray( BEncoder.encode( torrent.serialiseToMap())));
+			return( TOTorrentFactory.deserialiseFromBEncodedByteArray( new TOTorrentFactory.TorrentDataHolder( BEncoder.encode( torrent.serialiseToMap()))));
 			
 		}catch( IOException e ){
 			
@@ -1386,6 +1388,13 @@ TorrentUtils
 
 				if ( first_url.equals(set.get(j))){
 
+					if ( i == 0 && j == 0 ){
+					
+							// already in the right place
+						
+						return;
+					}
+					
 					set.remove(j);
 
 					set.add(0, first_url);
@@ -1557,14 +1566,21 @@ TorrentUtils
 		Set<String> mergesSet = new HashSet<>();
 		mergesSet.add( NO_VALID_URL_URL );	// this results in removal of this dummy url if present
 		for ( List<String> l: merge_urls ){
-			mergesSet.addAll(l);
+			for ( String url: l ){
+				url = url.toLowerCase( Locale.US );
+				url = UrlUtils.getCanonicalString( url );	
+				mergesSet.add(url);
+			}
 		}
 		Iterator<List<String>> it1 = base_urls.iterator();
 		while( it1.hasNext()){
 			List<String> l = it1.next();
 			Iterator<String> it2 = l.iterator();
 			while( it2.hasNext()){
-				if ( mergesSet.contains( it2.next())){
+				String url= it2.next();
+				url = url.toLowerCase( Locale.US );
+				url = UrlUtils.getCanonicalString( url );	
+				if ( mergesSet.contains( url )){
 					it2.remove();
 				}
 			}
@@ -3127,6 +3143,8 @@ TorrentUtils
 
 				bit = bit.trim();
 				
+				bit = GeneralUtils.removeDoubleQuotes( bit );
+						
 				if ( !bit.isEmpty()){
 					
 					if ( regexpr ){
@@ -3601,19 +3619,12 @@ TorrentUtils
 		}
 
 	 	@Override
-	  public void
+	 	public void
 		setCreatedBy(
 			byte[]		cb )
 	   	{
 	  		delegate.setCreatedBy( cb );
 	   	}
-
-		@Override
-		public boolean
-		isCreated()
-		{
-			return( delegate.isCreated());
-		}
 
 		@Override
 		public boolean
@@ -4817,11 +4828,9 @@ TorrentUtils
 
 				boolean	res = created_torrents_set.contains( hw );
 
-					// if we don't have a persistent record of creation, check the non-persisted version
-
 				if ( !res ){
 
-					res = torrent.isCreated();
+					res = torrent instanceof LWSTorrent;
 				}
 
 				// System.out.println( "isCreated:" + new String(torrent.getName()) + "/" + ByteFormatter.encodeString( hw.getBytes()) + " -> " + res );
@@ -4882,8 +4891,8 @@ TorrentUtils
 					rd.setProperty( "URL_Read_Timeout", timeout );
 				}
 
-				byte[] bytes = FileUtil.readInputStreamAsByteArray( rd.download(), BDecoder.MAX_BYTE_ARRAY_SIZE );
-
+				TorrentDataHolder bytes = new TOTorrentFactory.TorrentDataHolder( FileUtil.readInputStreamAsByteArray( rd.download(), BDecoder.MAX_BYTE_ARRAY_SIZE ));
+				
 				return( TOTorrentFactory.deserialiseFromBEncodedByteArray( bytes ));
 
 			}finally{
@@ -5314,18 +5323,31 @@ TorrentUtils
 
 					int target_port = first_port.getPort();
 					
-					if ( url_port != target_port ){
-
-						url = UrlUtils.setPort( url, target_port==url.getDefaultPort()?0:target_port );
-					}
-
-					if ( url_is_tcp == first_port.isTCP()){
-
+					if ( first_port.isTCP() && target_port == 443 ){
+						
+							// if the port is 443 assume it is https
+						
+						url = UrlUtils.setProtocol( url, "https" );
+						
+						url = UrlUtils.setPort( url, 0 );
+						
 						return( url );
-
+						
 					}else{
-
-						return( UrlUtils.setProtocol( url, first_port.isTCP()?"http":"udp" ));
+						
+						if ( url_port != target_port ){
+	
+							url = UrlUtils.setPort( url, target_port==url.getDefaultPort()?0:target_port );
+						}
+	
+						if ( url_is_tcp == first_port.isTCP()){
+	
+							return( url );
+	
+						}else{
+	
+							return( UrlUtils.setProtocol( url, first_port.isTCP()?"http":"udp" ));
+						}
 					}
 				}
 			}else{
@@ -5376,16 +5398,27 @@ TorrentUtils
 
 						int target_port = port.getPort();
 						
-						if ( url_port != target_port ){
-
-							mod_url = UrlUtils.setPort( mod_url, target_port==mod_url.getDefaultPort()?0:target_port );
+						if ( port.isTCP() && target_port == 443 ){
+							
+								// if the port is 443 assume it is https
+															
+							mod_url = UrlUtils.setProtocol( url, "https" );
+							
+							mod_url = UrlUtils.setPort( url, 0 );
+							
+						}else{
+							
+							if ( url_port != target_port ){
+	
+								mod_url = UrlUtils.setPort( mod_url, target_port==mod_url.getDefaultPort()?0:target_port );
+							}
+	
+							if ( url_is_tcp != port.isTCP()){
+	
+								mod_url = UrlUtils.setProtocol( mod_url, port.isTCP()?"http":"udp" );
+							}
 						}
-
-						if ( url_is_tcp != port.isTCP()){
-
-							mod_url = UrlUtils.setProtocol( mod_url, port.isTCP()?"http":"udp" );
-						}
-
+						
 						result.add( mod_url );
 					}
 
@@ -5483,14 +5516,25 @@ TorrentUtils
 
 							int target_port = port.getPort();
 							
-							if ( url_port != target_port ){
+							if ( port.isTCP() && target_port == 443 ){
+								
+									// if the port is 443 assume it is https
+																
+								url = UrlUtils.setProtocol( url, "https" );
+								
+								url = UrlUtils.setPort( url, 0 );
 
-								url = UrlUtils.setPort( url, target_port==url.getDefaultPort()?0:target_port );
-							}
-
-							if ( url_is_tcp != port.isTCP()){
-
-								url = UrlUtils.setProtocol( url, port.isTCP()?"http":"udp" );
+							}else{
+								
+								if ( url_port != target_port ){
+	
+									url = UrlUtils.setPort( url, target_port==url.getDefaultPort()?0:target_port );
+								}
+	
+								if ( url_is_tcp != port.isTCP()){
+	
+									url = UrlUtils.setProtocol( url, port.isTCP()?"http":"udp" );
+								}
 							}
 
 							urls.add( url );
@@ -5590,14 +5634,6 @@ TorrentUtils
        		uid = TorrentUtils.getAnnounceGroupUID();
 
        		delegate.setAnnounceURLSets(_sets );
-       	}
-
-       	@Override
-        public TOTorrentAnnounceURLSet
-       	createAnnounceURLSet(
-       		URL[]	urls )
-       	{
-       		return( delegate.createAnnounceURLSet( urls ));
        	}
 
        	protected boolean
@@ -5976,15 +6012,7 @@ TorrentUtils
 						if ( AENetworkClassifier.categoriseAddress( host ) == AENetworkClassifier.AT_PUBLIC ){
 							
 							try{
-								List<InetAddress> host_addresses;
-								
-								try{
-									host_addresses = DNSUtils.getSingleton().getAllByName( host );
-									
-								}catch( Throwable e ){
-									
-									host_addresses = Arrays.asList( InetAddress.getAllByName( host ));
-								}
+								List<InetAddress> host_addresses = UrlUtils.getAllByName(host);
 								
 								for ( InetAddress a: host_addresses ){
 																	

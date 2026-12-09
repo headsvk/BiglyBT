@@ -937,19 +937,18 @@ public class TorrentOpenOptions
 	public void
 	rebuildOriginalNames()
 	{
-		if (files == null) {
+		if ( files == null ){
+			
 			return;
 		}
-		TOTorrentFile[] tfiles = torrent.getFiles();
+
 		for (int i = 0; i < files.length; i++) {
-			TOTorrentFile	torrentFile = tfiles[i];
 
 			if (files[i] != null) {
-				files[i].orgFullName = torrentFile.getRelativePath(); // translated to locale
-				files[i].setOriginalFileName( FileUtil.newFile(files[i].orgFullName).getName());
+				
+				files[i].setOriginalFileNames();
 			}
 		}
-
 	}
 
 	public void
@@ -976,17 +975,14 @@ public class TorrentOpenOptions
 		for ( int i=0;i<tfiles.length;i++){
 
 			TOTorrentFile	torrentFile = tfiles[i];
-
-			String 	orgFullName = torrentFile.getRelativePath(); // translated to locale
-			String	orgFileName = FileUtil.newFile(orgFullName).getName();
-
+			
 			boolean	wanted = !skip[i];
 
 			TorrentOpenFileOptions file = files[i];
 			
 			if ( file == null ){
 				
-				file = files[i] = new TorrentOpenFileOptions( this, i, orgFullName, orgFileName, torrentFile.getLength(), wanted );
+				file = files[i] = new TorrentOpenFileOptions( this, torrentFile, wanted );
 				
 			}else{
 								
@@ -997,7 +993,7 @@ public class TorrentOpenOptions
 			
 			if ( !priority_file_exts.isEmpty()){
 				
-                String      ext  = orgFileName;
+                String      ext  = file.getOriginalFileName();
 
                 int separator = ext.lastIndexOf(".");
 
@@ -1086,7 +1082,7 @@ public class TorrentOpenOptions
 				
 				if ( !ext.isEmpty()){
 					
-					long file_size = file.lSize;
+					long file_size = file.getSize();
 					
 					long[] size = ext_map.get( ext );
 					
@@ -1259,7 +1255,7 @@ public class TorrentOpenOptions
 
 				for ( TorrentOpenFileOptions file: files ){
 
-					totalSize += file.lSize;
+					totalSize += file.getSize();
 				}
 			}
 		}
@@ -1376,7 +1372,7 @@ public class TorrentOpenOptions
 				continue;
 
 			File file = fileInfo.getDestFileFullName();
-			if (!file.exists() || file.length() != fileInfo.lSize) {
+			if (!file.exists() || file.length() != fileInfo.getSize()) {
 				return false;
 			}
 		}
@@ -1394,14 +1390,62 @@ public class TorrentOpenOptions
 			return;
 		}
 		
+			// take into account unallocated downloads...
+		
+		List<DownloadManager> managers = CoreFactory.getSingleton().getGlobalManager().getDownloadManagers();
+
+		Set<String>	toAvoid = new HashSet<>();
+		
+		try{
+			for ( DownloadManager manager: managers ){
+				
+				File f = manager.getSaveLocation();
+				
+				if ( !f.exists()){
+					
+					toAvoid.add( f.getAbsolutePath());
+				}
+			}
+			
+			UIFunctions uif = UIFunctionsManager.getUIFunctions();
+			
+			if ( uif != null ){
+				
+				List<TorrentOpenOptions> opts = uif.getTorrentOptions();
+				
+				for ( TorrentOpenOptions opt: opts ){
+					
+					if ( opt == this ){
+						
+						continue;
+					}
+					
+					if ( opt.isSimpleTorrent()){
+						
+						TorrentOpenFileOptions[] fileInfos = opt.getFiles();
+						
+						toAvoid.add( fileInfos[0].getDestFileFullName().getAbsolutePath());
+						
+					}else{
+					
+						toAvoid.add( opt.getDataDir());
+					}
+				}
+			}
+		}catch( Throwable e ){
+			
+			Debug.out( e );
+		}
+		
 		if (!torrent.isSimpleTorrent()) {
-			if (FileUtil.newFile(getDataDir()).isDirectory()) {
+			String dataDir = getDataDir();
+			if (FileUtil.newFile(dataDir).isDirectory() || toAvoid.contains(dataDir)) {
 				File f;
 				int idx = 0;
 				do {
 					idx++;
-					f = FileUtil.newFile(getDataDir() + "-" + idx);
-				} while (f.isDirectory());
+					f = FileUtil.newFile(dataDir + "-" + idx);
+				} while (f.isDirectory() || toAvoid.contains(f.getAbsolutePath()));
 
 				sDestSubDir = f.getName();
 			}
@@ -1413,10 +1457,9 @@ public class TorrentOpenOptions
 
 				File file = info.getDestFileFullName();
 				int idx = 0;
-				while (file.exists()) {
+				while (file.exists() || toAvoid.contains(  file.getAbsolutePath())) {
 					idx++;
-					file = FileUtil.newFile(info.getDestPathName(), idx + "-"
-							+ info.getDestFileName());
+					file = FileUtil.newFile(info.getDestPathName(), idx + "-" + info.getDestFileName());
 				}
 
 				info.setDestFileName(file.getName(),false);
@@ -2116,6 +2159,10 @@ public class TorrentOpenOptions
 							updateLinks = true;
 						}
 						
+						boolean forSeeding = startMode == TorrentOpenOptions.STARTMODE_SEEDING;
+							
+						long pieceSize = torrent.getPieceLength();
+						
 						try {
 							dms.suppressStateSave(true);
 
@@ -2132,7 +2179,7 @@ public class TorrentOpenOptions
 
 							for (int iIndex = 0; iIndex < fileInfos.length; iIndex++) {
 								DiskManagerFileInfo fileInfo = fileInfos[iIndex];
-								if (iIndex < files.length && files[iIndex].lSize == fileInfo.getLength()) {
+								if (iIndex < files.length && files[iIndex].getSize() == fileInfo.getLength()) {
 									// Always pull destination file from fileInfo and not from
 									// TorrentFileInfo because the destination may have changed
 									// by magic code elsewhere
@@ -2179,8 +2226,17 @@ public class TorrentOpenOptions
 									}else{
 										toSkip[iIndex] = true;
 
-										if (!fDest.exists()) {
+										if (fDest.exists()) {
 
+											if ( forSeeding && fDest.length() < 2*pieceSize ){
+												
+													// lazy check for potential compact file
+												
+												toCompact[iIndex] = true;
+
+												comp_num++;
+											}
+										}else{
 											if (reorder_mode
 												&& (fileInfo.getLength() / (1024 * 1024)) >= reorder_mode_min_mb) {
 

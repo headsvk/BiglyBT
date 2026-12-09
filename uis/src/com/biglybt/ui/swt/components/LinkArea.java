@@ -26,15 +26,17 @@ import java.util.List;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Cursor;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Listener;
 import com.biglybt.core.html.HTMLUtils;
 import com.biglybt.core.util.Debug;
 import com.biglybt.ui.swt.Utils;
-import com.biglybt.ui.swt.mainwindow.Colors;
+import com.biglybt.ui.swt.mainwindow.ClipboardCopy;
 
 public class
 LinkArea
@@ -46,7 +48,7 @@ LinkArea
 	  // the links, but I didn't want to risk a chance of any other styles
 	  // being in there that I don't know about (plus managing the URL)
 
-	private ArrayList links = new ArrayList();
+	private ArrayList<linkInfo> links = new ArrayList<>();
 
 	private int	ofs;
 
@@ -56,7 +58,16 @@ LinkArea
 	LinkArea(
 		Composite	comp )
 	{
-		styled_text = new StyledText(comp,SWT.BORDER | SWT.READ_ONLY | SWT.H_SCROLL | SWT.V_SCROLL);
+		this( comp, SWT.BORDER | SWT.READ_ONLY | SWT.H_SCROLL | SWT.V_SCROLL );
+	}
+	
+	public
+	LinkArea(
+		Composite	comp,
+		int			style )
+	{
+		styled_text = new StyledText(comp, style );
+		styled_text.setEditable(false);
 		styled_text.setWordWrap(true);
 
 		styled_text.addListener(SWT.MouseUp, new Listener() {
@@ -124,7 +135,7 @@ LinkArea
 		});
 	}
 
-	public Composite
+	public Control
 	getComponent()
 	{
 		return( styled_text );
@@ -154,6 +165,14 @@ LinkArea
 	addLine(
 		String	line )
 	{
+		addLine( line, true );
+	}
+	
+	public void
+	addLine(
+		String	line,
+		boolean	add_nl )
+	{
 		if( styled_text.isDisposed()){
 			return;
 		}
@@ -165,7 +184,7 @@ LinkArea
 
 			String	modified_line = (String)url_details[0];
 
-			styled_text.append(modified_line + "\n");
+			styled_text.append(modified_line + (add_nl?"\n":"" ));
 
 			List	urls = (List)url_details[1];
 
@@ -189,7 +208,7 @@ LinkArea
 				sr.start = info.ofsStart;
 				sr.length = info.ofsEnd - info.ofsStart;
 				sr.underline = true;
-				sr.foreground = styled_text.getDisplay().getSystemColor(SWT.COLOR_LINK_FOREGROUND);
+				sr.foreground = Utils.getLinkForegroundColor();
 
 				styled_text.setStyleRange(sr);
 			}
@@ -202,11 +221,90 @@ LinkArea
 
 			Debug.printStackTrace( e );
 
-			styled_text.append(line + "\n");
+			styled_text.append(line + (add_nl?"\n":"" ));
 		}
 	}
 
-	public static class linkInfo {
+	public String
+	getText()
+	{
+		return( styled_text.getText());
+	}
+	
+	public void
+	setText(
+		String	str )
+	{
+		styled_text.setText("");
+		
+		links.clear();
+		
+		ofs = 0;
+		
+		addLine( str, false );
+	}
+	
+	public List<String>
+	getLinks()
+	{
+		List<String>	result = new ArrayList<>();
+		
+		for ( linkInfo l: links ){
+			
+			result.add( l.url );
+		}
+		
+		return( result );
+	}
+	
+	public void
+	setLayoutData(
+		Object	obj )
+	{
+		styled_text.setLayoutData(obj);
+	}
+	
+	public void
+	setBackground(
+		Color	c )
+	{
+		styled_text.setBackground(c);
+	}
+	
+	
+	public void
+	setNoFocus()
+	{
+		styled_text.addListener( SWT.FocusIn, (ev)->styled_text.traverse( SWT.TRAVERSE_TAB_NEXT ));
+	}
+	
+	public void
+	enableLinkCopy()
+	{
+		ClipboardCopy.addCopyToClipMenu(
+				getComponent(),
+				()->{
+					List<String> links = getLinks();
+					
+					if ( links.isEmpty()){
+						
+						return( getText());
+						
+					}else{
+						
+						String result = "";
+						
+						for (String l: links ){
+							
+							result += (result.isEmpty()?"":"\n") + l;
+						}
+						
+						return( result );
+					}
+				});
+	}
+	
+	private static class linkInfo {
 		int ofsStart;
 		int ofsEnd;
 		String url;

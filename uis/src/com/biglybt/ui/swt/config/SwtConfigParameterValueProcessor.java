@@ -47,9 +47,11 @@ public class SwtConfigParameterValueProcessor<PARAMTYPE extends SwtParameter<VAL
 	private static final Class<?>[] VALID_CLASSES = new Class[] {
 		String.class,
 		Integer.class,
+		Long.class,
 		Boolean.class,
 		byte[].class,
-		Float.class
+		Float.class,
+		int[].class,
 	};
 
 	@SuppressWarnings("rawtypes")
@@ -106,12 +108,13 @@ public class SwtConfigParameterValueProcessor<PARAMTYPE extends SwtParameter<VAL
 		} else if (Float.class.equals(valueType)) {
 			return (VALUETYPE) (Float) COConfigurationManager.getFloatParameter(key);
 		} else if (Boolean.class.equals(valueType)) {
-			return (VALUETYPE) (Boolean) COConfigurationManager.getBooleanParameter(
-					key);
+			return (VALUETYPE) (Boolean) COConfigurationManager.getBooleanParameter(key);
 		} else if (Long.class.equals(valueType)) {
 			return (VALUETYPE) (Long) COConfigurationManager.getLongParameter(key);
 		} else if (byte[].class.equals(valueType)) {
 			return (VALUETYPE) COConfigurationManager.getByteParameter(key);
+		} else if (int[].class.equals(valueType)) {
+			return (VALUETYPE) COConfigurationManager.getRGBParameter(key);
 		}
 		return null;
 	}
@@ -160,6 +163,8 @@ public class SwtConfigParameterValueProcessor<PARAMTYPE extends SwtParameter<VAL
 						changed = COConfigurationManager.setParameter(key, (Long) value);
 					} else if (byte[].class.equals(valueType)) {
 						changed = COConfigurationManager.setParameter(key, (byte[]) value);
+					} else if (int[].class.equals(valueType)) {
+						changed = COConfigurationManager.setRGBParameter(key, (int[]) value, true);
 					}
 
 					if (owner.DEBUG) {
@@ -178,7 +183,11 @@ public class SwtConfigParameterValueProcessor<PARAMTYPE extends SwtParameter<VAL
 
 	@Override
 	public boolean isDefaultValue(PARAMTYPE p) {
-		return !COConfigurationManager.doesParameterNonDefaultExist(p.getParamID());
+		if ( int[].class.equals(valueType)){
+			return !COConfigurationManager.doesRGBParameterNonDefaultExist(p.getParamID());
+		}else{
+			return !COConfigurationManager.doesParameterNonDefaultExist(p.getParamID());
+		}
 	}
 
 	@Override
@@ -191,7 +200,11 @@ public class SwtConfigParameterValueProcessor<PARAMTYPE extends SwtParameter<VAL
 
 	@Override
 	public boolean resetToDefault(PARAMTYPE p) {
-		return COConfigurationManager.removeParameter(p.getParamID());
+		if ( int[].class.equals(valueType)){
+			return COConfigurationManager.removeRGBParameter(p.getParamID());
+		}else{
+			return COConfigurationManager.removeParameter(p.getParamID());
+		}
 	}
 
 	@Override

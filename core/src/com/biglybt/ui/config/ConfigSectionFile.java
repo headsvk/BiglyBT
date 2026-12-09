@@ -30,8 +30,11 @@ import com.biglybt.pifimpl.local.ui.config.*;
 import com.biglybt.platform.PlatformManager;
 import com.biglybt.platform.PlatformManagerCapabilities;
 import com.biglybt.platform.PlatformManagerFactory;
-
+import com.biglybt.ui.UIFunctions;
+import com.biglybt.ui.UIFunctionsManager;
+import com.biglybt.ui.UIFunctionsUserPrompter;
 import com.biglybt.pif.ui.UIInstance;
+import com.biglybt.pif.ui.config.BooleanParameter;
 import com.biglybt.pif.ui.config.ConfigSection;
 import com.biglybt.pif.ui.config.Parameter;
 import com.biglybt.pif.ui.config.ParameterListener;
@@ -97,11 +100,27 @@ public class ConfigSectionFile
 		BooleanParameterImpl paramShowSep = new BooleanParameterImpl(BCFG_UI_ADDTORRENT_OPENOPTIONS_SEP,
 			"ConfigView.section.file.showopentorrentoptions.sep");
 		paramShowSep.setAllowedUiTypes(UIInstance.UIT_SWT);
+		paramShowSep.setIndent(1,true);
 		add(paramShowSep, listDefaultDir);
 
+		BooleanParameterImpl paramKeepOntop = new BooleanParameterImpl(BCFG_UI_ADDTORRENT_OPENOPTIONS_ONTOP,
+				"ConfigView.section.file.showopentorrentoptions.ontop");
+		paramKeepOntop.setAllowedUiTypes(UIInstance.UIT_SWT);
+		paramKeepOntop.setIndent(1,true);
+		add(paramKeepOntop, listDefaultDir);
+
+		BooleanParameterImpl paramAlwaysSidebar = new BooleanParameterImpl(BCFG_UI_ADDTORRENT_OPENOPTIONS_ALWAYS_SIDEBAR,
+				"ConfigView.section.file.showopentorrentoptions.always.sidebar");
+		paramAlwaysSidebar.setAllowedUiTypes(UIInstance.UIT_SWT);
+		paramAlwaysSidebar.setIndent(1,true);
+		add(paramAlwaysSidebar, listDefaultDir);
+
+		paramShowSep.addDisabledOnSelection( paramAlwaysSidebar );
+			
 		IntParameterImpl autoClose = new IntParameterImpl(
 				ICFG_UI_ADDTORRENT_OPENOPTIONS_AUTO_CLOSE_SECS,
 				"ConfigView.label.showopentorrentoptions.autoclose");
+		autoClose.setIndent(1,true);
 		add( autoClose, Parameter.MODE_INTERMEDIATE, listDefaultDir);
 
 		
@@ -143,33 +162,40 @@ public class ConfigSectionFile
 
 		////////////////////
 
+		List<Parameter> listAlloc = new ArrayList<>();
+
 		if (!Constants.isWindows) {
 			BooleanParameterImpl xfsAllocation = new BooleanParameterImpl(
 					BCFG_XFS_ALLOCATION, "ConfigView.label.xfs.allocation");
-			add(xfsAllocation, Parameter.MODE_INTERMEDIATE);
+			add(xfsAllocation, Parameter.MODE_INTERMEDIATE, listAlloc );
 		}
 
 		// zero new files
 		BooleanParameterImpl zeroNew = new BooleanParameterImpl(BCFG_ZERO_NEW,
 				"ConfigView.label.zeronewfiles");
-		add(zeroNew, Parameter.MODE_INTERMEDIATE);
+		add(zeroNew, Parameter.MODE_INTERMEDIATE, listAlloc);
 
 		BooleanParameterImpl zeroNewStop = new BooleanParameterImpl(
 				BCFG_ZERO_NEW_STOP, "ConfigView.label.zeronewfiles.stop");
-		add(zeroNewStop, Parameter.MODE_INTERMEDIATE);
+		add(zeroNewStop, Parameter.MODE_INTERMEDIATE, listAlloc);
 		zeroNewStop.setIndent(1, true);
 
 		BooleanParameterImpl sparseFiles = new BooleanParameterImpl(
 				BCFG_ENABLE_SPARSE_FILES, "ConfigView.label.spare.file.enable");
-		add(sparseFiles, Parameter.MODE_INTERMEDIATE);
+		add(sparseFiles, Parameter.MODE_INTERMEDIATE, listAlloc);
 
+		BooleanParameterImpl sparseFilesNoPrealloc = new BooleanParameterImpl(
+				BCFG_SPARSE_FILES_NO_PREALLOC, "ConfigView.label.spare.file.no.prealloc");
+		sparseFilesNoPrealloc.setIndent(1, true );
+		add(sparseFilesNoPrealloc, Parameter.MODE_INTERMEDIATE, listAlloc);
+			
 		BooleanParameterImpl pieceReorder = new BooleanParameterImpl(
 				BCFG_ENABLE_REORDER_STORAGE_MODE, "ConfigView.label.piecereorder");
-		add(pieceReorder, Parameter.MODE_INTERMEDIATE);
+		add(pieceReorder, Parameter.MODE_ADVANCED, listAlloc);
 
 		IntParameterImpl minMB = new IntParameterImpl(
 				ICFG_REORDER_STORAGE_MODE_MIN_MB, "ConfigView.label.piecereorderminmb");
-		add(minMB, Parameter.MODE_INTERMEDIATE);
+		add(minMB, Parameter.MODE_INTERMEDIATE, listAlloc);
 		minMB.setIndent(1, true);
 
 		// incremental file creation
@@ -177,7 +203,7 @@ public class ConfigSectionFile
 		BooleanParameterImpl incremental = new BooleanParameterImpl(
 				BCFG_ENABLE_INCREMENTAL_FILE_CREATION,
 				"ConfigView.label.incrementalfile");
-		add(incremental, Parameter.MODE_INTERMEDIATE);
+		add(incremental, Parameter.MODE_INTERMEDIATE, listAlloc);
 
 		ParameterListener listener = param -> {
 			// these are mutually exclusive
@@ -205,11 +231,30 @@ public class ConfigSectionFile
 			zeroNewStop.setEnabled(zero && zeroNew.getValue());
 
 			sparseFiles.setEnabled(sparse);
-
+			sparseFilesNoPrealloc.setEnabled(sparse&&sparseFiles.getValue());
+			
 			pieceReorder.setEnabled(reorder);
 			minMB.setEnabled(reorder && pieceReorder.getValue());
 
 			incremental.setEnabled(inc);
+			
+			if ( param != null && pieceReorder.getValue() ){
+				
+				UIFunctions uiFunctions = UIFunctionsManager.getUIFunctions();
+				
+				UIFunctionsUserPrompter promptErr = uiFunctions.getUserPrompter(
+						MessageText.getString(
+								"label.option.deprecated"),
+						MessageText.getString(
+								"ConfigView.section.file.reorder.warn.msg"),
+						new String[] {
+							MessageText.getString("Button.ok")
+				}, 0);
+				if (promptErr != null) {
+					promptErr.setIconResource(UIFunctionsUserPrompter.ICON_WARNING);
+					promptErr.open(null);
+				}
+			}
 		};
 
 		for (Parameter p : new Parameter[] {
@@ -227,7 +272,11 @@ public class ConfigSectionFile
 		BooleanParameterImpl truncateLarge = new BooleanParameterImpl(
 				BCFG_FILE_TRUNCATE_IF_TOO_LARGE,
 				"ConfigView.section.file.truncate.too.large");
-		add(truncateLarge, Parameter.MODE_INTERMEDIATE);
+		add(truncateLarge, Parameter.MODE_INTERMEDIATE, listAlloc );
+		
+		ParameterGroupImpl pgAlloc = 
+				new ParameterGroupImpl("label.allocate",listAlloc);
+		add(pgAlloc);
 
 		// merge files of same size
 
@@ -325,6 +374,13 @@ public class ConfigSectionFile
 
 		MFDRE.addEnabledOnSelection(MFDRInterval);
 	
+		// upload only on disk write error
+		
+		BooleanParameterImpl uploadOnlyOnError = new BooleanParameterImpl(
+				BCFG_UPLOAD_ONLY_ON_WRITE_ERROR_ENABLE,
+				"ConfigView.label.upload.only.on.write.error");
+		add(uploadOnlyOnError, Parameter.MODE_INTERMEDIATE);
+				
 		// resume
 
 		List<Parameter> listResume = new ArrayList<>();
@@ -431,7 +487,7 @@ public class ConfigSectionFile
 		pgExtRename.setNumberOfColumns(2);
 		add("pgExtRename", pgExtRename, listExt);
 
-		// put 'dnd' files in subdir
+			// put 'dnd' files in subdir
 
 		BooleanParameterImpl enable_subfolder = new BooleanParameterImpl(
 				BCFG_ENABLE_SUBFOLDER_FOR_DND_FILES,
@@ -449,17 +505,72 @@ public class ConfigSectionFile
 		pgExtSubFolder.setNumberOfColumns(2);
 		add("pgExtSubFolder", pgExtSubFolder, listExt);
 
-		// dnd prefix
+			// put 'dnd' files in alternative location
+	
+		BooleanParameterImpl enable_dndaltloc = new BooleanParameterImpl(
+				BCFG_ENABLE_ALT_LOC_FOR_DND_FILES,
+				"ConfigView.section.file.altloc.dnd");
+		add(enable_dndaltloc, Parameter.MODE_INTERMEDIATE);
+	
+		DirectoryParameterImpl dndaltloc_name = new DirectoryParameterImpl(
+				SCFG_ALT_LOC_FOR_DND_FILES, null);
+		add(dndaltloc_name, Parameter.MODE_INTERMEDIATE);
+	
+		enable_dndaltloc.addEnabledOnSelection(dndaltloc_name);
+		
+		ParameterListener dnd_fol_listener = (n)->{
+			boolean sub = enable_subfolder.getValue();
+			boolean loc = enable_dndaltloc.getValue();
+			
+			if ( sub && loc ){
+			
+				if ( n == null ){
+					
+					enable_dndaltloc.setValue( false );
+					
+				}else if ( n == enable_subfolder ){
+					
+					enable_dndaltloc.setValue( false );
+				}else{
+					
+					enable_subfolder.setValue( false );
+				}
+			}
+		};
+		
+		enable_subfolder.addListener( dnd_fol_listener );
+		enable_dndaltloc.addAndFireListener( dnd_fol_listener );
+	
+		ParameterGroupImpl pgDndAltLoc = new ParameterGroupImpl(null,
+				enable_dndaltloc, dndaltloc_name);
+		pgDndAltLoc.setNumberOfColumns(2);
+		add("pgDndAltLoc", pgDndAltLoc, listExt);
+	
+			// dnd prefix
 
 		BooleanParameterImpl enable_dndprefix = new BooleanParameterImpl(
 				BCFG_USE_INCOMPLETE_FILE_PREFIX,
 				"ConfigView.section.file.dnd.prefix.enable");
 		add(enable_dndprefix, Parameter.MODE_INTERMEDIATE, listExt);
 
-		ParameterListener prefixListener = param -> enable_dndprefix.setEnabled(
-				enable_subfolder.getValue() || rename_incomplete.getValue());
+		ParameterListener prefixListener = 
+			param ->{
+				boolean enabled = enable_subfolder.getValue() || enable_dndaltloc.getValue() ||
+									rename_incomplete.getValue();
+			
+				if ( !enabled ){
+					
+					enable_dndprefix.setValue( false );
+				}
+				
+				enable_dndprefix.setEnabled( enabled );
+			};
+			
+				
+			
 		enable_subfolder.addListener(prefixListener);
 		rename_incomplete.addListener(prefixListener);
+		enable_dndaltloc.addListener(prefixListener);
 		prefixListener.parameterChanged(null);
 
 		ParameterGroupImpl pgFileExt = new ParameterGroupImpl(
@@ -468,9 +579,21 @@ public class ConfigSectionFile
 
 		// download history
 
-		add(new BooleanParameterImpl(BCFG_DOWNLOAD_HISTORY_ENABLED,
-				"ConfigView.label.record.dl.history"));
+		List<Parameter> listDownloadHistory = new ArrayList<>();
 
+		
+		BooleanParameter dlh_enable = add(new BooleanParameterImpl(BCFG_DOWNLOAD_HISTORY_ENABLED,
+				"ConfigView.label.record.dl.history"), listDownloadHistory );
+
+		BooleanParameter dlh_no_dup = add(new BooleanParameterImpl(BCFG_DOWNLOAD_HISTORY_DONT_ADD_DUP,
+				"ConfigView.label.dl.history.no.dup"), listDownloadHistory );
+		
+		dlh_enable.addEnabledOnSelection(dlh_no_dup);
+
+		ParameterGroupImpl pgDownloadHistory = new ParameterGroupImpl( "downloadhistoryview.view.heading", listDownloadHistory );
+		
+		add("pgDownloadHistory", pgDownloadHistory );
+		
 		// ignore group
 
 		List<Parameter> listIgnoredFiles = new ArrayList<>();
@@ -507,6 +630,13 @@ public class ConfigSectionFile
 				Integer.MAX_VALUE);
 		add(paramAutoSkipMinSize, Parameter.MODE_INTERMEDIATE, listIgnoredFiles);
 
+			// hide padding files
+		
+		BooleanParameterImpl hide_pad =new BooleanParameterImpl(BCFG_HIDE_PADDING_FILES,
+				"ConfigView.label.hide.pad.files");
+		
+		add(hide_pad, Parameter.MODE_INTERMEDIATE, listIgnoredFiles);	
+		
 		// torrent create/delete ignore files
 
 		StringParameterImpl ignoreCreateDelete = new StringParameterImpl(

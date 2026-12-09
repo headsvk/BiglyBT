@@ -163,9 +163,7 @@ SubscriptionImpl
 	private List<String>	depends_on;
 	private String			exec_on_new_result;
 	
-	private AtomicLong		newest_result_time_next = new AtomicLong(1);
-	private volatile long	newest_result_time_seq;
-	private volatile long	newest_result_time;
+	private volatile long	latest_unread_result_time = -1;
 	
 	private AtomicLong		md_mutator = new AtomicLong( RandomUtils.nextAbsoluteLong());
 
@@ -688,6 +686,11 @@ SubscriptionImpl
 
 			exec_on_new_result = new String( b_eonr, Constants.UTF_8 );
 		}
+		
+			// add things here -> check cloneWithNewEngine
+		
+		
+		
 	}
 
 	public ExportedDataSource
@@ -951,7 +954,7 @@ SubscriptionImpl
 					}
 				}catch( Throwable e ){
 		
-					Debug.printStackTrace(e);
+					// Debug.printStackTrace(e);
 				}
 			}
 		}
@@ -1070,6 +1073,10 @@ SubscriptionImpl
 
 					name 	= old_name;
 					version	= old_version;
+					
+				}else{
+					
+					local_name = null;
 				}
 			}
 
@@ -1440,24 +1447,31 @@ SubscriptionImpl
 
 			Map map = JSONUtils.decodeJSON( json );
 
-			long	id = ((Long)map.get( "engine_id" )).longValue();
+			map.put( "engine_id", new Long( engine.getId()));
+			
+			embedEngines(map, engine);
 
-			if ( id == engine.getId()){
+			SubscriptionImpl subs = new SubscriptionImpl( manager, getName(), engine.isPublic(), isAnonymous(), null, JSONUtils.encodeToJSON(map), SubscriptionImpl.ADD_TYPE_CREATE );
 
-				embedEngines(map, engine);
-
-				SubscriptionImpl subs = new SubscriptionImpl( manager, getName(), engine.isPublic(), isAnonymous(), null, JSONUtils.encodeToJSON(map), SubscriptionImpl.ADD_TYPE_CREATE );
-
-				subs = manager.addSubscription( subs );
-
-				setLocalName( getName( false ) + " (old)" );
-
-				return( subs );
-
-			}else{
-
-				throw( new SubscriptionException( "Engine mismatch" ));
+				// duplicate required properties
+			
+			subs.category	 	= category;
+			subs.tag_id			= tag_id;
+			subs.view_options	= view_options;
+			subs.parent			= parent;
+			
+			if ( depends_on != null ){
+				subs.depends_on	= new ArrayList<>( depends_on );
 			}
+			
+			subs.exec_on_new_result	= exec_on_new_result;
+			
+			subs = manager.addSubscription( subs );
+
+			setLocalName( getName( false ) + " (old)" );
+
+			return( subs );
+
 		}catch( Throwable e ){
 
 			throw( new SubscriptionException( "Failed to export engine", e ));
@@ -2411,12 +2425,23 @@ SubscriptionImpl
 	fireChanged(
 		int		reason )
 	{
+		fireChanged( reason, true );
+	}
+	
+	protected void
+	fireChanged(
+		int			reason,
+		boolean		persistent )
+	{
 		if ( reason == SubscriptionListener.CR_METADATA ){
 			
 			md_mutator.incrementAndGet();
 		}
 		
-		manager.configDirty( this, reason );
+		if ( persistent ){
+		
+			manager.configDirty( this, reason );
+		}
 
 		listeners.dispatch( LT_SUBSCRIPTION_CHANGED, new Object[]{ this, reason });
 	}
@@ -2541,7 +2566,8 @@ SubscriptionImpl
 		manager.removeSubscription( this );
 	}
 
-	protected boolean
+	@Override
+	public boolean
 	isRemoved()
 	{
 		synchronized( this ){
@@ -2559,47 +2585,27 @@ SubscriptionImpl
 	}
 
 	protected void
-	invalidateNewestResultTime()
+	setNewestUnreadResultTime(
+		long t )
 	{
-		newest_result_time_next.incrementAndGet();
+		latest_unread_result_time = t;
 	}
 	
-	public long
-	getNewestResultTime()
-	{
-		long latest = newest_result_time;
-		long seq	= newest_result_time_seq;
-		
-		long next = newest_result_time_next.get();
-		
-		if ( newest_result_time_seq == next ){
-			
-			return( latest );
-		}
-				
-		latest = 0;
-		
-		SubscriptionResult[] results = getResults(false);
-			
-		for ( SubscriptionResult result : results ){
-			
-			if ( result.isDeleted() || result.getRead()){
-				
-				continue;
-			}
-			
-			long timeFound = result.getTimeFound();
-			
-			if ( timeFound > latest ){
-				
-				latest = timeFound;
-			}
-		}
+	private static AsyncDispatcher disp = new AsyncDispatcher( "SubsResultLoader" );
 	
-		newest_result_time		= latest;
-		newest_result_time_seq	= next;
+	public long
+	getNewestUnreadResultTime()
+	{
+		if ( latest_unread_result_time == -1 ){
+	
+			latest_unread_result_time = 0;
+			
+			disp.dispatch(()->{
+				getHistory().getResults( false );
+			});	
+		}
 		
-		return( latest );
+		return( latest_unread_result_time );
 	}
 	
 	@Override

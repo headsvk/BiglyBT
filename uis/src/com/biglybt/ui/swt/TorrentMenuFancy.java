@@ -75,6 +75,7 @@ import com.biglybt.ui.swt.pif.UISWTGraphic;
 import com.biglybt.ui.swt.sharing.ShareUtils;
 import com.biglybt.ui.swt.views.FilesViewMenuUtil;
 import com.biglybt.ui.swt.views.columnsetup.TableColumnSetupWindow;
+import com.biglybt.ui.swt.views.table.TableRowViewer;
 import com.biglybt.ui.swt.views.table.TableSelectedRowsListener;
 import com.biglybt.ui.swt.views.table.TableViewSWT;
 import com.biglybt.ui.common.table.impl.TableContextMenuManager;
@@ -832,7 +833,7 @@ public class TorrentMenuFancy
 
 			pause = pause || ManagerUtils.isPauseable( dm );
 			
-			recheck = recheck || dm.canForceRecheck();
+			recheck = recheck || ManagerUtils.canForceRecheck( dm );
 
 			int state = dm.getState();
 			bChangeDir &= (state == DownloadManager.STATE_ERROR
@@ -847,7 +848,7 @@ public class TorrentMenuFancy
 				bChangeDir = dm.isDataAlreadyAllocated();
 				if (bChangeDir && state == DownloadManager.STATE_ERROR) {
 					// filesExist is way too slow!
-					bChangeDir = !dm.filesExist(true);
+					bChangeDir = !dm.filesExist(true,true);
 				} else {
 					DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
 					bChangeDir = false;
@@ -924,8 +925,8 @@ public class TorrentMenuFancy
 				"recheck", recheck, new ListenerDMTask(dms) {
 					@Override
 					public void run(DownloadManager dm) {
-						if (dm.canForceRecheck()) {
-							dm.forceRecheck();
+						if (ManagerUtils.canForceRecheck( dm )) {
+							ManagerUtils.forceRecheck( dm );
 						}
 					}
 				});
@@ -1308,7 +1309,7 @@ public class TorrentMenuFancy
 								if ( stopped && !hasClearableLinks ){
 									TOTorrent torrent = dm.getTorrent();
 									if ( torrent != null && !torrent.isSimpleTorrent()){
-										if ( dms.getFileLinks().hasLinks()){
+										if ( dms.getFileLinks().size() > 0){
 											hasClearableLinks = true;
 										}
 									}
@@ -1399,7 +1400,7 @@ public class TorrentMenuFancy
 								public void run(DownloadManager dm)
 								{
 									if ( 	ManagerUtils.isStopped(dm) &&
-											dm.getDownloadState().getFileLinks().hasLinks()){
+											dm.getDownloadState().getFileLinks().size() > 0){
 
 										DiskManagerFileInfoSet fis = dm.getDiskManagerFileInfoSet();
 
@@ -1506,7 +1507,7 @@ public class TorrentMenuFancy
 								
 									for ( DownloadManagerState.ResumeHistory h: history ){
 										MenuItem itemHistory = new MenuItem(restore_menu, SWT.PUSH);
-										itemHistory.setText( new SimpleDateFormat().format( new Date(h.getDate())));
+										itemHistory.setText( DisplayFormatters.formatDateYMDHM(h.getDate()));
 										
 										itemHistory.addListener(SWT.Selection,(ev)->{
 											dmState.restoreResumeData( h );;
@@ -1537,7 +1538,7 @@ public class TorrentMenuFancy
 
 								// set file priority when pieces remaining
 							
-							MenuItem itemSetFilePriority = new MenuItem(menu, SWT.PUSH);
+							MenuItem itemSetFilePriorityPieces = new MenuItem(menu, SWT.PUSH);
 									
 							String sfp_text = MessageText.getString( "ConfigView.label.set.file.pri.pieces.rem" );
 							
@@ -1556,9 +1557,9 @@ public class TorrentMenuFancy
 								sfp_def = -1;
 							}
 							
-							itemSetFilePriority.setText(sfp_text+"...");
+							itemSetFilePriorityPieces.setText(sfp_text+"...");
 							
-							itemSetFilePriority.addListener(SWT.Selection, new ListenerDMTask(dms) {
+							itemSetFilePriorityPieces.addListener(SWT.Selection, new ListenerDMTask(dms) {
 								@Override
 								public void run(DownloadManager[] dms) {
 									Utils.numberPrompt( "enter.number", "number.of.pieces", sfp_def>0?sfp_def:null, (num)->{
@@ -1569,7 +1570,44 @@ public class TorrentMenuFancy
 								}
 							});
 
-							itemSetFilePriority.setEnabled( dms.length > 0 );					
+							itemSetFilePriorityPieces.setEnabled( dms.length > 0 );					
+							
+							
+								// set file priority when percent remaining
+							
+							MenuItem itemSetFilePriorityPercent = new MenuItem(menu, SWT.PUSH);
+									
+							String sfpct_text = MessageText.getString( "ConfigView.label.set.file.pri.percent.rem" );
+							
+							int sfpct_def;
+							
+							if ( dms.length == 1 ){
+								
+								sfpct_def = dms[0].getDownloadState().getIntAttribute( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT );
+								
+								if ( sfpct_def > 0 ){
+									
+									sfpct_text += " (" + sfpct_def + ")";
+								}
+							}else{
+								
+								sfpct_def = -1;
+							}
+							
+							itemSetFilePriorityPercent.setText(sfpct_text+"...");
+							
+							itemSetFilePriorityPercent.addListener(SWT.Selection, new ListenerDMTask(dms) {
+								@Override
+								public void run(DownloadManager[] dms) {
+									Utils.numberPrompt( "enter.number", "General.percent", sfpct_def>0?sfpct_def:null, 0, 100, (num)->{
+										for ( DownloadManager dm: dms ){
+											dm.getDownloadState().setIntAttribute(DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT, num);
+										}
+									});
+								}
+							});
+
+							itemSetFilePriorityPercent.setEnabled( dms.length > 0 );	
 							
 							if (userMode > 1 && isSeedingView) {
 
@@ -2102,6 +2140,20 @@ public class TorrentMenuFancy
 			});
 		}
 
+			// row details
+		
+		createRow(detailArea, "MyTorrentsView.menu.row.details", null, new Listener() {
+			@Override
+			public void handleEvent(Event event) {
+				TableRowCore focusedRow = tv.getFocusedRow();
+				if (focusedRow == null || focusedRow.isRowDisposed()) {
+					focusedRow = tv.getRow(0);
+				}
+				String tableID = tv.getTableID();
+				new TableRowViewer(tv.getDataSourceType(), tableID,  focusedRow );
+			}
+		});
+		
 		createRow(detailArea, "MyTorrentsView.menu.editTableColumns", "columns", new Listener() {
 			@Override
 			public void handleEvent(Event event) {
@@ -2111,7 +2163,7 @@ public class TorrentMenuFancy
 				}
 				String tableID = tv.getTableID();
 				new TableColumnSetupWindow(tv.getDataSourceType(), tableID, column, focusedRow,
-						TableStructureEventDispatcher.getInstance(tableID)).open();
+						TableStructureEventDispatcher.getInstance(tableID), false );
 			}
 		});
 	}
@@ -2435,7 +2487,7 @@ public class TorrentMenuFancy
 					});
 		}
 
-		if (hasSelection && MenuBuildUtils.hasOpenWithMenu( dms )) {
+		if (hasSelection && MenuBuildUtils.hasOpenWithMenu( dms, false )) {
 			createMenuRow(
 				detailArea,
 				"menu.open.with", null,
@@ -2446,7 +2498,7 @@ public class TorrentMenuFancy
 					buildMenu(
 						Menu menuOpenWith )
 					{
-						MenuBuildUtils.addOpenWithMenu( menuOpenWith, true, dms );
+						MenuBuildUtils.addOpenWithMenu( menuOpenWith, true, dms, false );
 					}
 				});
 		}
@@ -2724,7 +2776,7 @@ public class TorrentMenuFancy
 				new ListenerDMTask(dms) {
 					@Override
 					public void run(DownloadManager dm) {
-						dm.filesExist(true);
+						dm.filesExist(true,false);
 					}
 				});
 
@@ -2760,6 +2812,8 @@ public class TorrentMenuFancy
 						}
 						TableRowCore[] rows = tv.getSelectedRows();
 						for (TableRowCore row : rows) {
+							row.setShown( true, true );
+							row.refresh( true, true );
 							if (row != rows[0]) {
 								sToClipboard += "\n";
 							}

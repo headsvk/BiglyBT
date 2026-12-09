@@ -638,13 +638,31 @@ public class TransferStatsView
 
 	  route_info_tab.setText( MessageText.getString( "label.routing" ));
 
-	  Composite route_tab_comp = new Composite( con_folder, dark?SWT.BORDER:SWT.NULL );
-	  route_tab_comp.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+	  Composite route_tab_comp1;
+	  Composite route_tab_comp2;
+	  gridData = new GridData(SWT.FILL, SWT.FILL, true, true);
+	  
+	  if ( dark ){
+		  
+		  	// composite with border requires hack to colour correctly, otherwise white
+		  
+		  Composite[] comps = Utils.createSkinnedCompositeEx( con_folder, SWT.BORDER, gridData );
+		  
+		  route_tab_comp1 = comps[0];
+		  route_tab_comp2 = comps[1];
+	  }else{
+		  
+		  route_tab_comp1 = new Composite( con_folder, SWT.NULL );
+		  route_tab_comp1.setLayoutData(gridData);
+		  
+		  route_tab_comp2 = route_tab_comp1;
+	  }
+	 
 	  GridLayout routeTabLayout = Utils.getSimpleGridLayout(1);
-	  route_tab_comp.setLayout(routeTabLayout);
-	  route_info_tab.setControl( route_tab_comp );
+	  route_tab_comp2.setLayout(routeTabLayout);
+	  route_info_tab.setControl( route_tab_comp1 );
 
-	  ScrolledComposite sc = new ScrolledComposite( route_tab_comp, SWT.V_SCROLL );
+	  ScrolledComposite sc = new ScrolledComposite( route_tab_comp2, SWT.V_SCROLL );
 	  sc.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
 	  con_folder.setSelection( 0 );
@@ -958,8 +976,8 @@ public class TransferStatsView
     int now_prot_down_rate = stats.getProtocolReceiveRate();
     int now_prot_up_rate = stats.getProtocolSendRate();
 
-    int now_total_down_rate = stats.getDataReceiveRate() + now_prot_down_rate;
-    int now_total_up_rate = stats.getDataSendRate() + now_prot_up_rate;
+    long now_total_down_rate = stats.getDataReceiveRate() + now_prot_down_rate;
+    long now_total_up_rate = stats.getDataSendRate() + now_prot_up_rate;
 
     float now_perc_down = (float)(now_prot_down_rate *100) / (now_total_down_rate==0?1:now_total_down_rate);
     float now_perc_up = (float)(now_prot_up_rate *100) / (now_total_up_rate==0?1:now_total_up_rate);
@@ -996,7 +1014,7 @@ public class TransferStatsView
     if (totalStats != null) {
       long mark = totalStats.getMarkTime();
       if ( mark > 0 ){
-    	  Messages.setLanguageText(totalLabel.getWidget(),"SpeedView.stats.total.since", new String[]{ new SimpleDateFormat().format( new Date( mark )) });
+    	  Messages.setLanguageText(totalLabel.getWidget(),"SpeedView.stats.total.since", new String[]{ DisplayFormatters.formatDateYMDHM( mark )});
       }else{
     	  Messages.setLanguageText(totalLabel.getWidget(),"SpeedView.stats.total");
       }
@@ -2065,9 +2083,9 @@ public class TransferStatsView
 
 			  for (int i=0;i<bad_up.length;i++){
 
-				  int speed = bad_up[i].getBytesPerSec();
+				  long speed = bad_up[i].getBytesPerSec();
 
-				  int	x = max_x == 0?0:(speed * usable_width / max_x);
+				  int	x = (int)( max_x == 0?0:(speed * usable_width / max_x));
 
 				  gc.drawLine(
 							x_axis_left_x + x,
@@ -2169,9 +2187,9 @@ public class TransferStatsView
 
 			  for (int i=0;i<bad_down.length;i++){
 
-				  int speed = bad_down[i].getBytesPerSec();
+				  long speed = bad_down[i].getBytesPerSec();
 
-				  int	y = max_y==0?0:( speed * usable_height / max_y );
+				  int	y = (int)( max_y==0?0:( speed * usable_height / max_y ));
 
 				  gc.drawLine(
 						  	y_axis_bottom_x + 0,
@@ -2556,10 +2574,8 @@ public class TransferStatsView
 		}
 		
 		int	entries = (int)( span / period );
-					
-		SimpleDateFormat sdf = new SimpleDateFormat();
 		
-		history_span.setText( sdf.format( new Date( start_time )) + " - " + sdf.format( new Date( end_time-1 )));
+		history_span.setText( DisplayFormatters.formatDateYMDHM( start_time ) + " - " + DisplayFormatters.formatDateYMDHM( end_time-1 ));
 		
 		long[] overall_stats = getTotalUsageInPeriod( lt_stats, start_time, end_time );
 

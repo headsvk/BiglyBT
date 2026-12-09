@@ -140,9 +140,10 @@ RDResumeHandler
 
 	public void
 	checkAllPieces(
-		boolean 			newfiles,
-		boolean				forceRecheck,
-		ProgressListener	listener )
+		boolean 						newfiles,
+		boolean							forceRecheck,
+		Map<DiskManagerFileInfo,Long>	file_sizes,
+		ProgressListener				listener )
 	{
 		//long	start = System.currentTimeMillis();
 
@@ -192,7 +193,6 @@ RDResumeHandler
 
 					// calculate the current file sizes up front for performance reasons
 				
-				final Map<DiskManagerFileInfo,Long>	file_sizes;
 								
 				boolean is_complete = disk_manager.getDownloadManager().isDownloadComplete(false);
 				
@@ -202,8 +202,11 @@ RDResumeHandler
 					file_sizes = null;
 					
 				}else{
-										
-					file_sizes = new HashMap<>();
+						
+					if ( file_sizes == null ){
+					
+						file_sizes = new HashMap<>();
+					}
 				}
 
 				boolean resumeValid = false;
@@ -342,6 +345,11 @@ RDResumeHandler
 						
 						check_interrupted = true;
 						
+						if ( recheck_inst_maybe_null != null ){
+							
+							check_position -= recheck_inst_maybe_null.getSlotConcurrency();
+						}
+						
 						break;
 					}
 					
@@ -467,6 +475,11 @@ RDResumeHandler
 
 								check_interrupted = true;
 
+								if ( recheck_inst_maybe_null != null ){
+								
+									check_position -= recheck_inst_maybe_null.getSlotConcurrency();
+								}
+								
 								break;
 
 							}else{
@@ -861,7 +874,7 @@ RDResumeHandler
 				// if we are terminating due to az closure and this has interrupted a recheck then
 				// make sure that the recheck continues appropriately on restart
 
-			if ( stopped_for_close && check_interrupted && check_is_full_check && i >= check_position ){
+			if ( stopped_for_close && check_interrupted && i >= check_position ){
 
 				resume_pieces[i] = PIECE_RECHECK_REQUIRED;
 
@@ -1215,7 +1228,8 @@ RDResumeHandler
 
 		boolean sharesAnyNeededPieces = false;
 
-		DiskManagerFileInfo[] files = fileSet.getFiles();
+		DiskManagerFileInfo[]	files			= fileSet.getFiles();
+		int[]					storage_types	= fileSet.getStorageTypes();
 		int firstPiece = file.getFirstPieceNumber();
 		int lastPiece = file.getLastPieceNumber();
 
@@ -1227,7 +1241,7 @@ RDResumeHandler
 			DiskManagerFileInfo currentFile = files[i];
 			if(currentFile.getLastPieceNumber() < firstPiece)
 				continue;
-			if (currentFile.getIndex() == file.getIndex() && resumePieces != null && file.getStorageType() != DiskManagerFileInfo.ST_COMPACT && file.getStorageType() != DiskManagerFileInfo.ST_REORDER_COMPACT)
+			if (currentFile.getIndex() == file.getIndex() && resumePieces != null && storage_types[i] != DiskManagerFileInfo.ST_COMPACT && storage_types[i] != DiskManagerFileInfo.ST_REORDER_COMPACT)
 				for (int j = firstPiece; j <= lastPiece && !sharesAnyNeededPieces; j++)
 					sharesAnyNeededPieces |= resumePieces[j] != PIECE_NOT_DONE;
 			if (currentFile.getFirstPieceNumber() > lastPiece)

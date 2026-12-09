@@ -1,17 +1,16 @@
 /*
- * Created on Oct 9, 2009
- * Created by Paul Gardner
- *
- * Copyright (C) Azureus Software, Inc, All Rights Reserved.
+ * Copyright (C) Bigly Software.  All Rights Reserved.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
  * as published by the Free Software Foundation; either version 2
  * of the License, or (at your option) any later version.
+ *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
+ *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -24,6 +23,8 @@ import java.io.*;
 import java.net.URI;
 import java.net.URL;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
@@ -36,9 +37,12 @@ import com.biglybt.core.disk.DiskManagerFileInfoSet;
 import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.download.DownloadManagerState;
 import com.biglybt.core.global.GlobalManager;
+import com.biglybt.core.history.DownloadHistory;
+import com.biglybt.core.history.DownloadHistoryManager;
 import com.biglybt.core.internat.MessageText;
 import com.biglybt.core.logging.LogAlert;
 import com.biglybt.core.logging.Logger;
+import com.biglybt.core.peer.PEPeerSource;
 import com.biglybt.core.subs.Subscription;
 import com.biglybt.core.subs.SubscriptionManager;
 import com.biglybt.core.subs.SubscriptionManagerFactory;
@@ -55,7 +59,10 @@ import com.biglybt.core.torrent.impl.TorrentOpenOptions;
 import com.biglybt.core.util.*;
 import com.biglybt.pif.PluginException;
 import com.biglybt.pif.PluginInterface;
+import com.biglybt.pif.PluginManager;
 import com.biglybt.pif.download.Download;
+import com.biglybt.pif.download.DownloadStub;
+import com.biglybt.pif.download.DownloadStub.DownloadStubEx;
 import com.biglybt.pif.ipc.IPCException;
 import com.biglybt.pif.logging.LoggerChannel;
 import com.biglybt.pif.torrent.Torrent;
@@ -67,6 +74,12 @@ import com.biglybt.pif.ui.config.ActionParameter;
 import com.biglybt.pif.ui.config.HyperlinkParameter;
 import com.biglybt.pif.ui.config.StringParameter;
 import com.biglybt.pif.ui.model.BasicPluginConfigModel;
+import com.biglybt.pif.update.Update;
+import com.biglybt.pif.update.UpdateCheckInstance;
+import com.biglybt.pif.update.UpdateCheckInstanceListener;
+import com.biglybt.pif.update.UpdateManager;
+import com.biglybt.pif.utils.resourcedownloader.ResourceDownloader;
+import com.biglybt.pif.utils.resourcedownloader.ResourceDownloaderAdapter;
 import com.biglybt.pifimpl.local.PluginCoreUtils;
 import com.biglybt.ui.UIFunctions;
 import com.biglybt.ui.UIFunctionsManager;
@@ -469,6 +482,158 @@ SimpleAPIPlugin
 				}
 				
 				return( JSONUtils.encodeToJSON( json ));
+			
+			}else if ( method.equals( "listdownloadhistory" )){
+				
+				JSONArray json = new JSONArray();
+				
+				com.biglybt.pif.download.DownloadManager download_manager = CoreFactory.getSingleton().getPluginManager().getDefaultPluginInterface().getDownloadManager();
+				
+				DownloadHistoryManager dh_manager =
+						(DownloadHistoryManager) CoreFactory.getSingleton().getGlobalManager().getDownloadHistoryManager();
+				
+				List<DownloadHistory> history = dh_manager.getHistory();			
+				
+				Collections.sort( history, (h1,h2)->Long.compare(h2.getAddTime(),h1.getAddTime()));
+				
+				for ( DownloadHistory dh: history ){
+					
+					try{
+						JSONObject	obj = new JSONObject();
+						
+						obj.put( "DisplayName", dh.getName());
+						
+						byte[] hash = dh.getTorrentHash();
+						
+						obj.put( "InfoHash", hash==null?"":ByteFormatter.encodeString( hash ));
+						
+						String save_path = dh.getSaveLocation();
+						
+						obj.put( "SavePath", save_path );
+						
+						obj.put( "AddTime", dh.getAddTime());
+						obj.put( "CompleteTime", dh.getCompleteTime());
+						obj.put( "RemoveTime", dh.getRemoveTime());
+						
+						long archive_time = 0;
+						
+						if ( hash != null ){
+						
+							DownloadStub stub = download_manager.lookupDownloadStub( hash );
+							
+							if ( stub instanceof DownloadStubEx ){
+								
+								archive_time = ((DownloadStubEx)stub).getCreationDate();
+							}
+						}
+						
+						obj.put( "ArchiveTime", archive_time );
+						
+						obj.put( "Size", dh.getSize());
+						
+						try{
+							String[] tags = dh.getTags();
+							
+							JSONArray tags_a = new JSONArray();
+							
+							for ( String t: tags ){
+								
+								tags_a.add( t );
+							}
+							
+							obj.put( "Tags", tags_a );
+							
+						}catch( Throwable e ){
+							
+							Debug.out( e );
+						}
+						
+						json.add( obj );
+						
+					}catch( Throwable e ){
+						
+						Debug.out( e );
+					}
+				}
+				
+				if ( response != null ){
+					
+					response.setContentType( "application/json; charset=UTF-8" );
+				}
+				
+				return( JSONUtils.encodeToJSON( json ));
+				
+			}else if ( method.equals( "listarchiveddownloads" )){
+				
+				JSONArray json = new JSONArray();
+				
+				com.biglybt.pif.download.DownloadManager download_manager = CoreFactory.getSingleton().getPluginManager().getDefaultPluginInterface().getDownloadManager();
+				
+				DownloadStub[] temp = download_manager.getDownloadStubs();
+				
+				List<DownloadStubEx> stubs = new ArrayList<>( temp.length );
+				
+				for ( DownloadStub ds: temp ){
+					
+					if( ds instanceof DownloadStubEx ){
+						
+						stubs.add((DownloadStubEx)ds);
+					}
+				}
+				
+				Collections.sort( stubs, (h1,h2)->Long.compare(h2.getCreationDate(),h1.getCreationDate()));
+				
+				for ( DownloadStubEx ds: stubs ){
+					
+					try{
+						JSONObject	obj = new JSONObject();
+						
+						obj.put( "DisplayName", ds.getName());
+						
+						byte[] hash = ds.getTorrentHash();
+						
+						obj.put( "InfoHash", hash==null?"":ByteFormatter.encodeString( hash ));
+						
+						String save_path = ds.getSavePath();
+						
+						obj.put( "SavePath", save_path );
+						
+						obj.put( "AddTime", ds.getCreationDate());
+						obj.put( "CompleteTime", ds.getCompletionDate());
+						
+						obj.put( "Size", ds.getTorrentSize());
+						
+						try{
+							String[] tags = ds.getManualTags();
+							
+							JSONArray tags_a = new JSONArray();
+							
+							for ( String t: tags ){
+								
+								tags_a.add( t );
+							}
+							
+							obj.put( "Tags", tags_a );
+							
+						}catch( Throwable e ){
+							
+							Debug.out( e );
+						}
+						
+						json.add( obj );
+						
+					}catch( Throwable e ){
+						
+						Debug.out( e );
+					}
+				}
+				
+				if ( response != null ){
+					
+					response.setContentType( "application/json; charset=UTF-8" );
+				}
+				
+				return( JSONUtils.encodeToJSON( json ));
 				
 			}else if ( method.equals( "listfiles" )){
 				
@@ -595,6 +760,118 @@ SimpleAPIPlugin
 				
 				return( JSONUtils.encodeToJSON( json ));
 				
+			}else if ( method.equals( "renamedownload" )){
+
+				DownloadManager dm = getDownloadFromHash( args );
+
+				if ( dm.getDownloadState().getFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD )){
+				
+					throw( new Exception( "Can't rename metadata downloads" ));
+				}
+				
+				String from_pattern	= args.get( "from" );
+									
+				if ( from_pattern == null ){
+			
+					throw( new Exception( "missing parameter 'from'" ));
+				}
+
+				String to_pattern	= args.get( "to" );
+				
+				if ( to_pattern == null ){
+			
+					throw( new Exception( "missing parameter 'to'" ));
+				}
+				
+				String options	= args.get( "options" );
+				
+				boolean	do_display;
+				boolean do_data;
+				boolean do_torrent;
+				
+				if ( options == null || options.isEmpty()){
+					
+					do_display = do_data = do_torrent = true;
+					
+				}else{
+					
+					options = options.toLowerCase( Locale.US );
+					
+					do_display	= options.contains( "display" );
+					do_data		= options.contains( "data" );
+					do_torrent	= options.contains( "torrent" );
+				}
+				
+				boolean saveLocationIsFolder = dm.getSaveLocation().isDirectory();
+				
+				String display_name		= dm.getDisplayName();
+				String save_path		= dm.getSaveLocation().getName();
+				String torrent_name		= new File(dm.getTorrentFileName()).getName();
+
+				Pattern pattern = Pattern.compile( from_pattern );
+						
+				if ( do_display ){
+					
+					Matcher matcher = pattern.matcher( display_name );
+					
+					String new_display_name = matcher.replaceAll( to_pattern );
+					
+					if ( !display_name.equals( new_display_name )){
+						
+						dm.getDownloadState().setDisplayName( new_display_name );
+					}
+				}
+				
+				if ( do_data && dm.canMoveDataFiles()){
+					
+					Matcher matcher = pattern.matcher( save_path );
+					
+					String new_save_path = matcher.replaceAll( to_pattern );
+					
+					if ( !save_path.equals( new_save_path )){
+						
+						new_save_path = FileUtil.convertOSSpecificChars( new_save_path, saveLocationIsFolder );
+						
+						try{
+							if ( dm.getTorrent().isSimpleTorrent()){
+
+								String dnd_sf = dm.getDownloadState().getAttribute( DownloadManagerState.AT_INCOMP_FILE_SUFFIX );
+
+								if ( dnd_sf != null ){
+
+									dnd_sf = dnd_sf.trim();
+
+									String existing_name = dm.getSaveLocation().getName();
+
+									if ( existing_name.endsWith( dnd_sf )){
+
+										if ( !new_save_path.endsWith( dnd_sf )){
+
+											new_save_path += dnd_sf;
+										}
+									}
+								}
+							}
+						}catch( Throwable e ){
+						}
+						
+						dm.renameDownload( new_save_path );		
+					}
+				}
+				
+				if ( do_torrent ){
+					
+					Matcher matcher = pattern.matcher( torrent_name );
+					
+					String new_torrent_name = matcher.replaceAll( to_pattern );
+					
+					if ( !torrent_name.equals( new_torrent_name )){
+						
+						new_torrent_name = FileUtil.convertOSSpecificChars( new_torrent_name, false );
+						
+						dm.renameTorrentSafe( new_torrent_name );
+					}
+				}
 			}else if ( method.equals( "addtag" ) || method.equals( "addcategory" ) || method.equals( "setcategory" )){
 				
 				DownloadManager dm = getDownloadFromHash( args );
@@ -698,6 +975,87 @@ SimpleAPIPlugin
 					}
 					
 					dm.getDownloadState().setNetworks( nets );
+				}
+			}else if ( method.equals( "setpeersources" )){
+				
+				DownloadManager dm = getDownloadFromHash( args );
+
+				DownloadManagerState dms = dm.getDownloadState();
+				
+				String peersources	= args.get( "peersources" );
+									
+				if ( peersources == null ){
+			
+					throw( new Exception( "missing parameter" ));
+				}
+	
+				peersources = peersources.trim();
+				
+				if ( peersources.isEmpty()){
+					
+					dms.setPeerSources( new String[0] );
+					
+				}else if ( peersources.equalsIgnoreCase( "all" )){
+					
+					dms.setPeerSources( PEPeerSource.PS_SOURCES );
+					
+				}else{
+					
+					String[] bits = peersources.split( "," );
+					
+					List<String> pss = new ArrayList<>();
+						
+					boolean has_b = false;
+					
+					for ( int i=0;i<bits.length;i++){
+						
+						String bit = bits[i].trim();
+					
+						Boolean b = null;
+						
+						if ( bit.startsWith( "+" )){
+						
+							b = true;
+							
+						}else if ( bit.startsWith( "-" )){
+							
+							b = false;
+						}
+						
+						if ( b != null ){
+							
+							bit = bit.substring(1);
+							
+							has_b = true;
+						}
+						
+						String ps = PEPeerSource.internalise( bit );
+						
+						if ( ps == null ){
+							
+							throw( new Exception( "Invalid peer source (" + bit + ")" ));
+						}
+						
+						if ( b != null ){
+							
+							dms.setPeerSourceEnabled( ps, b );
+							
+						}else{
+						
+							pss.add( ps );
+						}
+					}
+					
+					if ( has_b ){
+						
+						if (!pss.isEmpty()){
+						
+							throw( new Exception( "Unsupported peer source options" ));
+						}
+					}else{
+					
+						dms.setPeerSources( pss.toArray( new String[0]));
+					}
 				}
 			}else if ( method.equals( "setdownloadattribute" )){
 				
@@ -805,6 +1163,28 @@ SimpleAPIPlugin
 						
 						dm.getDownloadState().setFlag( DownloadManagerState.FLAG_DISABLE_IP_FILTER, !enable );
 						
+					}else if ( name.equals( "uploadspeedlimit" )){
+
+						try{
+							int rate = Integer.parseInt( value );
+							
+							dm.getStats().setUploadRateLimitBytesPerSecond( rate );
+							
+						}catch( Throwable e ){
+							
+							throw( new Exception( "invalid rate limit '" + value + "'" ));
+						}
+					}else if ( name.equals( "downloadspeedlimit" )){
+
+						try{
+							int rate = Integer.parseInt( value );
+							
+							dm.getStats().setDownloadRateLimitBytesPerSecond( rate );
+							
+						}catch( Throwable e ){
+							
+							throw( new Exception( "invalid rate limit '" + value + "'" ));
+						}
 					}else if ( name.equals( "pluginoption" )){
 												
 						String[] opt_strs = value.split( "&" );
@@ -994,7 +1374,14 @@ SimpleAPIPlugin
 				}
 			}else if ( method.equals( "alert" )){
 				
-				DownloadManager dm = getDownloadFromHash( args );
+				DownloadManager dm = null;
+				
+				try{
+					dm = getDownloadFromHash( args );
+					
+				}catch( Throwable e ){
+					
+				}
 
 				String caption	= args.get( "caption" );
 				
@@ -1022,13 +1409,23 @@ SimpleAPIPlugin
 				
 				LogAlert alert = new LogAlert( LogAlert.REPEATABLE, atype, caption );
 				
-				alert.details = dm.getDisplayName();
+				if ( dm != null ){
+				
+					alert.details = dm.getDisplayName();
+				}
 				
 				String details	= args.get( "details" );
 
 				if ( details != null && !details.isEmpty()){
 					
-					alert.details += "\n\n" + details;
+					if ( dm != null ){
+					
+						alert.details += "\n\n" + details;
+					
+					}else{
+					
+						alert.details = details;
+					}
 				}
 				
 				alert.isNative = true;
@@ -1328,6 +1725,99 @@ SimpleAPIPlugin
 					
 					throw( new Exception( "invalid file/magnet/url parameter '" + original_target + "'" ));
 				}
+			}else if ( method.equals( "restart" )){
+				
+				CoreFactory.getSingleton().restart();
+				
+			}else if ( method.equals( "shutdown" )){
+				
+				CoreFactory.getSingleton().stop();
+				
+			}else if ( method.equals( "update" )){
+				
+				PluginManager plugin_manager = CoreFactory.getSingleton().getPluginManager();
+				
+				UpdateManager update_manager = plugin_manager.getDefaultPluginInterface().getUpdateManager();
+
+				final UpdateCheckInstance	checker = update_manager.createUpdateCheckInstance();
+
+				checker.addListener(
+					new UpdateCheckInstanceListener()
+					{
+						@Override
+						public void
+						cancelled(
+							UpdateCheckInstance		instance )
+						{
+
+						}
+
+						@Override
+						public void
+						complete(
+							UpdateCheckInstance		instance )
+						{
+							Update[] 	updates = instance.getUpdates();
+
+							try{
+								for ( Update update: updates ){
+
+									log_channel.log( "Updating " + update.getName());
+
+									for ( ResourceDownloader rd: update.getDownloaders()){
+
+										rd.addListener(
+											new ResourceDownloaderAdapter()
+											{
+												@Override
+												public void
+												reportActivity(
+													ResourceDownloader	downloader,
+													String				activity )
+												{
+													log_channel.log( "\t" + activity );
+												}
+
+												@Override
+												public void
+												reportPercentComplete(
+													ResourceDownloader	downloader,
+													int					percentage )
+												{
+													log_channel.log( "\t" + percentage + "%" );
+												}
+											});
+
+										rd.download();
+									}
+								}
+
+								boolean	restart_required = false;
+
+								for (int i=0;i<updates.length;i++){
+
+									if ( updates[i].getRestartRequired() == Update.RESTART_REQUIRED_YES ){
+
+										restart_required = true;
+									}
+								}
+
+								if ( restart_required ){
+
+									log_channel.log( "**** Restart required to complete update ****" );
+									
+									CoreFactory.getSingleton().restart();
+									
+								}
+							}catch( Throwable e ){
+
+								log_channel.log( "Update failed: " + Debug.getNestedExceptionMessage( e ));
+							}
+						}
+					});
+
+				checker.start();
+
 			}else{
 				throw( new Exception( "unsupported method '" + method + "'" ));
 			}

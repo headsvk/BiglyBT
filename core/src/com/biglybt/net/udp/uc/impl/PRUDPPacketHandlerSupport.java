@@ -23,6 +23,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.BindException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -36,12 +39,14 @@ import java.net.SocketTimeoutException;
 import java.nio.channels.UnsupportedAddressTypeException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.gudy.bouncycastle.util.encoders.Base64;
 
@@ -53,9 +58,12 @@ import com.biglybt.core.logging.LogIDs;
 import com.biglybt.core.logging.Logger;
 import com.biglybt.core.networkmanager.admin.NetworkAdmin;
 import com.biglybt.core.networkmanager.admin.NetworkAdminPropertyChangeListener;
+import com.biglybt.core.proxy.AEProxyFactory;
+import com.biglybt.core.proxy.AEProxyFactory.PluginProxy;
 import com.biglybt.core.stats.CoreStats;
 import com.biglybt.core.stats.CoreStatsProvider;
 import com.biglybt.core.util.AEMonitor;
+import com.biglybt.core.util.AENetworkClassifier;
 import com.biglybt.core.util.AEPriorityMixin;
 import com.biglybt.core.util.AESemaphore;
 import com.biglybt.core.util.AEThread2;
@@ -73,6 +81,7 @@ import com.biglybt.core.util.TimerEventPeriodic;
 import com.biglybt.net.udp.uc.PRUDPPacket;
 import com.biglybt.net.udp.uc.PRUDPPacketHandler;
 import com.biglybt.net.udp.uc.PRUDPPacketHandlerException;
+import com.biglybt.net.udp.uc.PRUDPPacketHandlerFactory;
 import com.biglybt.net.udp.uc.PRUDPPacketHandlerStats;
 import com.biglybt.net.udp.uc.PRUDPPacketReceiver;
 import com.biglybt.net.udp.uc.PRUDPPacketReply;
@@ -186,11 +195,7 @@ PRUDPPacketHandlerSupport
 
 	private PRUDPRequestHandler request_handler;
 
-
-	private Map<Integer,PRUDPPacketHandlerRequestImpl>			requests = new LightHashMap<>();
-	
-	private AEMonitor	requests_mon	= new AEMonitor( "PRUDPPH:req" );
-
+	private Map<Integer,PRUDPPacketHandlerRequestImpl>			requests = new ConcurrentHashMap<>();	
 
 	private AEMonitor		send_queue_mon	= new AEMonitor( "PRUDPPH:sd", true );
 	private long			send_queue_data_size;
@@ -829,6 +834,16 @@ PRUDPPacketHandlerSupport
 
 				new_socket.setSoTimeout( 1000 );
 
+				try{
+					new_socket.setSendBufferSize( 4*1024*1024 );
+					
+					new_socket.setReceiveBufferSize( 4*1024*1024 );
+					
+				}catch( Throwable e ){
+					
+					Debug.out(e);
+				}
+				
 				Thread.currentThread().setName( "PRUDPPacketReciever:" + port + ":" + new_socket.getLocalAddress());
 				
 					// only make the socket public once fully configured
@@ -1016,37 +1031,28 @@ PRUDPPacketHandlerSupport
 	{
 		long	now = SystemTime.getCurrentTime();
 
-		List	timed_out = new ArrayList();
+		List<PRUDPPacketHandlerRequestImpl>	timed_out = new ArrayList<>();
 
-		boolean result;
+		boolean result = destroyed;
 		
-		try{
-			requests_mon.enter();
+		Iterator<PRUDPPacketHandlerRequestImpl> it = requests.values().iterator();
 
-			result = destroyed;
-			
-			Iterator it = requests.values().iterator();
+		while( it.hasNext()){
 
-			while( it.hasNext()){
+			PRUDPPacketHandlerRequestImpl	request = (PRUDPPacketHandlerRequestImpl)it.next();
 
-				PRUDPPacketHandlerRequestImpl	request = (PRUDPPacketHandlerRequestImpl)it.next();
+			long	sent_time = request.getSendTime();
 
-				long	sent_time = request.getSendTime();
+			if ( 	destroyed ||	// never going to get processed, treat as timeout
+					(	sent_time != 0 &&
+						now - sent_time >= request.getTimeout())){
 
-				if ( 	destroyed ||	// never going to get processed, treat as timeout
-						(	sent_time != 0 &&
-							now - sent_time >= request.getTimeout())){
+				it.remove();
 
-					it.remove();
+				stats.requestTimedOut();
 
-					stats.requestTimedOut();
-
-					timed_out.add( request );
-				}
+				timed_out.add( request );
 			}
-		}finally{
-
-			requests_mon.exit();
 		}
 
 		for (int i=0;i<timed_out.size();i++){
@@ -1329,23 +1335,15 @@ PRUDPPacketHandlerSupport
 
 				PRUDPPacketHandlerRequestImpl	request;
 
-				try{
-					requests_mon.enter();
+				if ( packet.hasContinuation()){
 
-					if ( packet.hasContinuation()){
+						// don't remove the request if there are more replies to come
 
-							// don't remove the request if there are more replies to come
+					request = (PRUDPPacketHandlerRequestImpl)requests.get(new Integer(packet.getTransactionId()));
 
-						request = (PRUDPPacketHandlerRequestImpl)requests.get(new Integer(packet.getTransactionId()));
+				}else{
 
-					}else{
-
-						request = (PRUDPPacketHandlerRequestImpl)requests.remove(new Integer(packet.getTransactionId()));
-					}
-
-				}finally{
-
-					requests_mon.exit();
+					request = (PRUDPPacketHandlerRequestImpl)requests.remove(new Integer(packet.getTransactionId()));
 				}
 
 				if ( request == null ){
@@ -1546,22 +1544,14 @@ PRUDPPacketHandlerSupport
 			
 			PRUDPPacketHandlerRequestImpl	request = new PRUDPPacketHandlerRequestImpl( receiver, timeout );
 
-			try{
-				requests_mon.enter();
-
-				if ( destroyed ){
-					
-					throw( new PRUDPPacketHandlerException( "Handler destroyed" ));
-				}
+			if ( destroyed ){
 				
-				if ( requests.put( new Integer( request_packet.getTransactionId()), request ) != null ){
-					
-					Debug.out( "Duplicate request transaction id!!!!" );
-				}
-
-			}finally{
-
-				requests_mon.exit();
+				throw( new PRUDPPacketHandlerException( "Handler destroyed" ));
+			}
+			
+			if ( requests.put( new Integer( request_packet.getTransactionId()), request ) != null ){
+				
+				Debug.out( "Duplicate request transaction id!!!!" );
 			}
 
 			try{
@@ -1782,15 +1772,7 @@ PRUDPPacketHandlerSupport
 
 					// never got sent, remove it immediately
 
-				try{
-					requests_mon.enter();
-
-					requests.remove( new Integer( request_packet.getTransactionId()));
-
-				}finally{
-
-					requests_mon.exit();
-				}
+				requests.remove( new Integer( request_packet.getTransactionId()));
 
 				throw( e );
 			}
@@ -1895,6 +1877,11 @@ PRUDPPacketHandlerSupport
 				}
 			}
 			*/
+			
+			if ( Constants.isCVSVersion() &&  e instanceof IndexOutOfBoundsException ){
+				
+				Debug.out( e );
+			}
 			
 			Logger.log(new LogEvent(LOGID, LogEvent.LT_ERROR, "PRUDPPacketHandler: send to " + destination_address + " failed: " + Debug.getNestedExceptionMessage(e)));
 
@@ -2094,10 +2081,37 @@ PRUDPPacketHandlerSupport
 	@Override
 	public PRUDPPacketHandler
 	openSession(
-		InetSocketAddress		target )
+		InetSocketAddress		target,
+		String[]				networks,
+		String					reason )
 
 		throws PRUDPPacketHandlerException
 	{
+		if ( AENetworkClassifier.categoriseAddress( target ) == AENetworkClassifier.AT_I2P ){
+			
+			Map<String,Object> opts = new HashMap<>();
+			
+			if ( networks != null ){
+				
+				opts.put( AEProxyFactory.PO_PEER_NETWORKS, networks );
+			}
+			
+			opts.put( AEProxyFactory.PO_PROTOCOL, AEProxyFactory.PO_PROTOCOL_UDP );
+			
+			PluginProxy pp = AEProxyFactory.getPluginProxy( reason, target.getHostString(), target.getPort(), opts );
+			
+			if ( pp != null ){
+				
+				try{
+					return( new PRUDPPacketHandlerPluginProxy( this, target, pp ));
+					
+				}catch( Throwable e ){
+					
+					pp.setOK( true );
+				}
+			}
+		}
+		
 		if ( use_socks ){
 
 			return( new PRUDPPacketHandlerSocks( target ));

@@ -1,19 +1,19 @@
 /*
- * Copyright (C) Azureus Software, Inc, All Rights Reserved.
+ * Copyright (C) Bigly Software.  All Rights Reserved.
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details ( see the LICENSE file ).
+ * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
 package com.biglybt.ui.swt.views.tableitems.files;
@@ -35,8 +35,8 @@ public class PiecesDoneAndCountItem
        implements TableCellRefreshListener
 {
   /** Default Constructor */
-  public PiecesDoneAndCountItem() {
-    super("piecesdoneof", ALIGN_CENTER, POSITION_INVISIBLE, 60, TableManager.TABLE_TORRENT_FILES);
+  public PiecesDoneAndCountItem(String TableID) {
+    super("piecesdoneof", ALIGN_CENTER, POSITION_INVISIBLE, 60, TableID);
     setRefreshInterval(INTERVAL_LIVE);
   }
 
@@ -55,7 +55,7 @@ public class PiecesDoneAndCountItem
     int total 	= -1;
     int	done	= -1;
     
-	if ( fileInfo != null ){
+	if ( fileInfo != null && !fileInfo.isMetadataDownload()){
 
 		total = fileInfo.getNbPieces();
 

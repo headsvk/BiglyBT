@@ -24,6 +24,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.config.ConfigKeys;
@@ -44,6 +45,7 @@ import com.biglybt.core.peer.impl.PEPeerTransportFactory;
 import com.biglybt.core.peer.util.PeerIdentityDataID;
 import com.biglybt.core.peer.util.PeerIdentityManager;
 import com.biglybt.core.peer.util.PeerUtils;
+import com.biglybt.core.peermanager.PeerManager;
 import com.biglybt.core.peermanager.messaging.Message;
 import com.biglybt.core.peermanager.messaging.MessageManager;
 import com.biglybt.core.peermanager.messaging.MessageStreamEncoder;
@@ -263,6 +265,9 @@ implements PEPeerTransport
 
 	private int upload_priority_auto;
 
+	private AtomicLong tagMutationCounter = new AtomicLong();
+
+	
 	private static final class DisconnectedTransportQueue extends LinkedHashMap<HashWrapper,DisconnectedTransportQueue.QueueEntry>
 	{
 		public DisconnectedTransportQueue()
@@ -359,9 +364,6 @@ implements PEPeerTransport
 	private static final byte[] sessionSecret;
 
 	private static boolean enable_upload_bias;
-
-	private static boolean enable_public_tcp_peers	= true;
-	private static boolean enable_public_udp_peers	= true;
 	
 	private static boolean prefer_ipv6;
 	
@@ -389,9 +391,6 @@ implements PEPeerTransport
 						fast_unchoke_new_peers 		= COConfigurationManager.getBooleanParameter( "Peer.Fast.Initial.Unchoke.Enabled" );
 
 						enable_upload_bias 			= COConfigurationManager.getBooleanParameter( "Bias Upload Enable" );
-						
-						enable_public_tcp_peers		= COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_PEERCONTROL_TCP_PUBLIC_ENABLE );
-						enable_public_udp_peers		= COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_PEERCONTROL_UDP_PUBLIC_ENABLE );
 						
 						prefer_ipv6			= COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_PEERCONTROL_PREFER_IPV6_CONNECTIONS );
 					}
@@ -547,11 +546,13 @@ implements PEPeerTransport
 					exceptionThrown(
 							Throwable error )
 					{
-						if( error.getMessage() == null ) {
-							Debug.out( error );
+						String msg = error.getMessage();
+						
+						if ( msg == null ){
+							msg = Debug.getNestedExceptionMessageAndStack(error);
 						}
 
-						closeConnectionInternally( "connection exception: " + error.getMessage(), Transport.CR_NONE, false, true );
+						closeConnectionInternally( "connection exception: " + msg, Transport.CR_NONE, false, true );
 					}
 
 					@Override
@@ -680,7 +681,7 @@ implements PEPeerTransport
 
 			}else if ( !utp_available ){
 				
-				if ( enable_public_tcp_peers ){
+				if ( PeerManager.enable_public_tcp_peers ){
 					
 					pe1 = ProtocolEndpointFactory.createEndpoint( ProtocolEndpoint.PROTOCOL_TCP, endpoint_address );
 				}
@@ -690,7 +691,7 @@ implements PEPeerTransport
 
 			}else{
 
-				if ( enable_public_tcp_peers ){
+				if ( PeerManager.enable_public_tcp_peers ){
 					
 					pe1 = ProtocolEndpointFactory.createEndpoint( ProtocolEndpoint.PROTOCOL_TCP, endpoint_address );
 	
@@ -734,7 +735,7 @@ implements PEPeerTransport
 				endpoint_address = InetSocketAddress.createUnresolved( ip, udp_listen_port );
 			}
 
-			if ( enable_public_udp_peers ){
+			if ( PeerManager.enable_public_udp_peers ){
 
 				pe1 = ProtocolEndpointFactory.createEndpoint( ProtocolEndpoint.PROTOCOL_UDP, endpoint_address );
 			}
@@ -1633,8 +1634,10 @@ implements PEPeerTransport
 	{
 			// seed implicitly means *something* to send (right?)
 
-		if (peerHavePieces !=null && nbPieces >0){
-			setSeed((peerHavePieces.nbSet ==nbPieces));
+		BitFlags bitFlags = peerHavePieces;
+		
+		if (bitFlags !=null && nbPieces >0){
+			setSeed((bitFlags.nbSet ==nbPieces));
 		}else{
 			setSeed(false);
 		}
@@ -1645,7 +1648,7 @@ implements PEPeerTransport
 		}else if(manager.isSeeding() && (relativeSeeding & RELATIVE_SEEDING_UPLOAD_ONLY_INDICATED) != 0){
 			// peer indicated upload-only, we're seeding so he's a relative seed
 			relativeSeeding |= RELATIVE_SEEDING_UPLOAD_ONLY_SEED;
-		}else if(peerHavePieces !=null && nbPieces > 0){
+		}else if(bitFlags !=null && nbPieces > 0){
 
 			int piecesDone = manager.getPiecePicker().getNbPiecesDone();
 			DiskManagerPiece[] dmPieces = diskManager.getPieces();
@@ -1657,26 +1660,26 @@ implements PEPeerTransport
 				 * as relative seed. Useful to disconnect not-useful pseudo-seeds during downloading
 				 */
 
-				for (int i = peerHavePieces.start;i <= peerHavePieces.end;i++){
+				for (int i = bitFlags.start;i <= bitFlags.end;i++){
 
 						// relative seed if peer doesn't have the piece, we already have it or we don't need it
 
-					couldBeSeed &= !peerHavePieces.flags[i] || dmPieces[i].isDone() || !dmPieces[i].isNeeded();
+					couldBeSeed &= !bitFlags.flags[i] || dmPieces[i].isDone() || !dmPieces[i].isNeeded();
 
 					if (!couldBeSeed){
 
 						break;
 					}
 				}
-			}else if ( manager.isSeeding() && piecesDone <= peerHavePieces.nbSet ){
+			}else if ( manager.isSeeding() && piecesDone <= bitFlags.nbSet ){
 
 					// we're seeding, check if peer has all the data we have (and more), flag as relative seed if so
 
-				for (int i = peerHavePieces.start;i <= peerHavePieces.end;i++){
+				for (int i = bitFlags.start;i <= bitFlags.end;i++){
 
 						// relative seed if we don't have the piece or we have it and the peer has it too
 
-					couldBeSeed &= !(dmPieces[i].isDone()) || peerHavePieces.flags[i];
+					couldBeSeed &= !(dmPieces[i].isDone()) || bitFlags.flags[i];
 
 					if( !couldBeSeed ){
 
@@ -2699,54 +2702,65 @@ implements PEPeerTransport
 
 
 	@Override
-	public void doPerformanceTuningCheck() {
+	public void 
+	doPerformanceTuningCheck() 
+	{
 		Transport	transport = connection.getTransport();
 
-		if( transport != null && peer_stats != null && outgoing_piece_message_handler != null ) {
+		if ( transport != null && peer_stats != null ){
 
-			//send speed -based tuning
+			int	send_mode	= Transport.TRANSPORT_MODE_NORMAL;
+			int recv_mode	= Transport.TRANSPORT_MODE_NORMAL; 
+			
+				// floor raised from 2 to 8 to guarantee minimum pipeline depth
+
+			int read_ahead = 8;
+			
+				//send speed-based tuning
+			
 			final long send_rate = peer_stats.getDataSendRate() + peer_stats.getProtocolSendRate();
 
 			if( send_rate >= 3125000 ) {  // 25 Mbit/s
-				transport.setTransportMode( Transport.TRANSPORT_MODE_TURBO );
-				outgoing_piece_message_handler.setRequestReadAhead( 256 );
-			}
-			else if( send_rate >= 1250000 ) {  // 10 Mbit/s
-				transport.setTransportMode( Transport.TRANSPORT_MODE_TURBO );
-				outgoing_piece_message_handler.setRequestReadAhead( 128 );
-			}
-			else if( send_rate >= 125000 ) {  // 1 Mbit/s
-				if( transport.getTransportMode() < Transport.TRANSPORT_MODE_FAST ) {
-					transport.setTransportMode( Transport.TRANSPORT_MODE_FAST );
-				}
-				outgoing_piece_message_handler.setRequestReadAhead( 32 );
-			}
-			else if( send_rate >= 62500 ) {  // 500 Kbit/s
-				outgoing_piece_message_handler.setRequestReadAhead( 16 );
-			}
-			else if( send_rate >= 31250 ) {  // 250 Kbit/s
-				outgoing_piece_message_handler.setRequestReadAhead( 8 );
-			}
-			else if( send_rate >= 12500 ) {  // 100 Kbit/s
-				outgoing_piece_message_handler.setRequestReadAhead( 4 );
-			}
-			else {
-				outgoing_piece_message_handler.setRequestReadAhead( 2 );
+				send_mode	= Transport.TRANSPORT_MODE_MEGA_TURBO;
+				read_ahead	= 256;
+			}else if( send_rate >= 1250000 ) {  // 10 Mbit/s
+				send_mode	= Transport.TRANSPORT_MODE_TURBO;
+				read_ahead	= 128;
+			}else if( send_rate >= 625000 ) {  // 5 Mbit/s  (new tier; was 1 Mbit/s)
+				send_mode	= Transport.TRANSPORT_MODE_TURBO;
+				read_ahead	= 64;
+			}else if( send_rate >= 125000 ) {  // 1 Mbit/s
+				send_mode	= Transport.TRANSPORT_MODE_FAST;
+				read_ahead	= 32;
+			}else if( send_rate >= 62500 ) {  // 500 Kbit/s
+				read_ahead	= 16;
+			}else if( send_rate >= 25000 ) {  // 200 Kbit/s  (new tier)
+				read_ahead	= 12;
 			}
 
+			if ( outgoing_piece_message_handler != null ){
+			
+				outgoing_piece_message_handler.setRequestReadAhead( read_ahead );
+			}			
 
-			//receive speed -based tuning
+				//receive speed -based tuning
+			
 			final long receive_rate = peer_stats.getDataReceiveRate() + peer_stats.getProtocolReceiveRate();
 
-			if( receive_rate >= 1250000 ) {  // 10 Mbit/s
-				transport.setTransportMode( Transport.TRANSPORT_MODE_TURBO );
+			if( receive_rate >= 3125000 ) {  // 25 Mbit/s
+				
+				recv_mode	= Transport.TRANSPORT_MODE_MEGA_TURBO;
+				
+			}else if( receive_rate >= 1250000 ) {  // 10 Mbit/s
+				
+				recv_mode	= Transport.TRANSPORT_MODE_TURBO;
+				
+			}else if ( receive_rate >= 125000 ) {  // 1 Mbit/s
+				
+				recv_mode = Transport.TRANSPORT_MODE_FAST;
 			}
-			else if( receive_rate >= 125000 ) {  // 1 Mbit/s
-				if( transport.getTransportMode() < Transport.TRANSPORT_MODE_FAST ) {
-					transport.setTransportMode( Transport.TRANSPORT_MODE_FAST );
-				}
-			}
-
+			
+			transport.setTransportModes( send_mode, recv_mode );
 		}
 	}
 
@@ -2870,7 +2884,11 @@ implements PEPeerTransport
 		boolean sameIdentity = PeerIdentityManager.containsIdentity( my_peer_data_id, peer_id, getPort());
 		boolean sameIP = false;
 
-
+		if ( PEPeerControl.TEST_PERMIT_PEER_CONNECTIONS ){
+		
+			sameIdentity = false;
+		}
+		
 		//allow loopback connects for co-located proxy-based connections and testing
 		boolean same_allowed = COConfigurationManager.getBooleanParameter( "Allow Same IP Peers" ) || ip.equals( "127.0.0.1" );
 		if( !same_allowed ){
@@ -3015,11 +3033,14 @@ implements PEPeerTransport
 
 			if ( !PeerIdentityManager.addIdentity( my_peer_data_id, peer_id, getPort(), ip )){
 
-				closeConnectionInternally( "peer matches already-connected peer id", Transport.CR_DUPLICATE_PEER_ID );
+				if ( !PEPeerControl.TEST_PERMIT_PEER_CONNECTIONS ){
+				
+					closeConnectionInternally( "peer matches already-connected peer id", Transport.CR_DUPLICATE_PEER_ID );
 
-				handshake.destroy();
+					handshake.destroy();
 
-				return;
+					return;
+				}
 			}
 
 			identityAdded = true;
@@ -4932,14 +4953,14 @@ implements PEPeerTransport
 				}
 
 				@Override
-				public final void protocolBytesReceived(int byte_count ) {
+				public final void protocolBytesReceived(long byte_count ) {
 					//update stats
 					peer_stats.protocolBytesReceived( byte_count );
 					manager.protocolBytesReceived( PEPeerTransportProtocol.this, byte_count );
 				}
 
 				@Override
-				public final void dataBytesReceived(int byte_count ) {
+				public final void dataBytesReceived(long byte_count ) {
 					// Observe that the peer is sending data so that if theyre so slow that the whole
 					// data block times out, we don't think theyre not sending anything at all
 					
@@ -6536,6 +6557,21 @@ implements PEPeerTransport
    	}
 	@Override
 	public TaggableResolver	getTaggableResolver(){ return( null ); }
+	
+	@Override
+	public long 
+	getTagMutationCount()
+	{
+		return( tagMutationCounter.get());
+	}
+	
+	@Override
+	public void 
+	updateTagMutationCount()
+	{
+		tagMutationCounter.incrementAndGet();
+	}
+	
 	@Override
 	public Object getTaggableTransientProperty(String key) {
 		return null;

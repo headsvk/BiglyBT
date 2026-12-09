@@ -53,6 +53,7 @@ import com.biglybt.pifimpl.local.utils.FormattersImpl;
 import com.biglybt.pif.ui.tables.TableContextMenuItem;
 import com.biglybt.ui.common.table.TableView;
 import com.biglybt.ui.swt.pif.UISWTGraphic;
+import com.biglybt.ui.swt.plugin.net.buddy.swt.BuddyUIUtils;
 import com.biglybt.ui.swt.shells.main.MainMenuV3;
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.disk.DiskManagerFileInfo;
@@ -64,7 +65,6 @@ import com.biglybt.plugin.I2PHelpers;
 import com.biglybt.plugin.net.buddy.BuddyPluginUtils;
 import com.biglybt.plugin.net.buddy.BuddyPluginBeta;
 import com.biglybt.plugin.net.buddy.BuddyPluginBeta.ChatInstance;
-import com.biglybt.plugin.net.buddy.swt.BuddyUIUtils;
 
 
 /**
@@ -1252,6 +1252,19 @@ public class MenuBuildUtils {
 		}
 	}
 	
+	private static List<ChatInstance>
+	sortChats(
+		List<ChatInstance> chats )
+	{
+		chats = new ArrayList<>( chats );
+		
+		Comparator<String> comp = new FormattersImpl().getAlphanumericComparator(true);
+		
+		Collections.sort( chats, (c1,c2)->comp.compare(c1.getDisplayNameEx(), c2.getDisplayNameEx()));
+		
+		return( chats );
+	}
+	
 	public static void
 	addChatSelectionMenu(
 		final MenuManager		menu_manager,
@@ -1302,6 +1315,8 @@ public class MenuBuildUtils {
 					
 					List<ChatInstance> chats = BuddyPluginUtils.getChats();			
 					
+					chats = sortChats( chats );
+					
 					for ( int i=0;i<2;i++){
 						
 						MenuItem chat_menu = menu_manager.addMenuItem( chat_item, i==0?"label.public":"label.anon" );
@@ -1314,7 +1329,7 @@ public class MenuBuildUtils {
 							
 							if ( chat.getNetwork() == net ){
 								
-								mi = menu_manager.addMenuItem( chat_menu, "!" + chat.getKey() + "!" );
+								mi = menu_manager.addMenuItem( chat_menu, "!" + chat.getDisplayNameEx() + "!" );
 																
 								mi.addMultiListener(
 									new MenuItemListener()
@@ -1441,13 +1456,15 @@ public class MenuBuildUtils {
 
 									List<ChatInstance> chats = BuddyPluginUtils.getChats();
 
+									chats = sortChats( chats );
+									
 									for ( ChatInstance chat: chats ){
 										
 										if ( chat.getNetwork() == net ){
 											
 											org.eclipse.swt.widgets.MenuItem mi = new org.eclipse.swt.widgets.MenuItem(sub_menu, SWT.RADIO);
 
-											mi.setText(chat.getKey());
+											mi.setText(chat.getDisplayNameEx());
 
 											mi.setSelection( existing_chat!=null && existing_chat.equals(chat.getNetAndKey()));
 											
@@ -1555,7 +1572,8 @@ public class MenuBuildUtils {
 	
 	public static boolean
 	hasOpenWithMenu(
-		Object		target )
+		Object		target,
+		boolean 	torrent )
 	{
 		boolean ok = false;
 		
@@ -1580,17 +1598,28 @@ public class MenuBuildUtils {
 			
 			for ( DownloadManager dm: (DownloadManager[])target ){
 			
-				DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
-				
-				if ( files.length == 1 ){
+				if ( torrent ){
 					
-						// allow incomplete files to be opened
+					File tf = new File( dm.getTorrentFileName());
 					
-					//if ( files[0].getAccessMode() == DiskManagerFileInfo.READ ){
-					
-					if ( Utils.fileExistsWithTimeout( files[0].getFile(true))){
+					if ( Utils.fileExistsWithTimeout( tf )){
 						
 						return( true );
+					}
+				}else{
+					
+					DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
+					
+					if ( files.length == 1 ){
+						
+							// allow incomplete files to be opened
+						
+						//if ( files[0].getAccessMode() == DiskManagerFileInfo.READ ){
+						
+						if ( Utils.fileExistsWithTimeout( files[0].getFile(true))){
+							
+							return( true );
+						}
 					}
 				}
 			}
@@ -1617,7 +1646,8 @@ public class MenuBuildUtils {
 	addOpenWithMenu(
 		org.eclipse.swt.widgets.Menu	menu,
 		boolean							has_menu,
-		Object							target )
+		Object							target,
+		boolean							torrent )
 	{
 		org.eclipse.swt.widgets.Menu 		openWithMenu;
 		org.eclipse.swt.widgets.MenuItem 	openWithItem;
@@ -1654,15 +1684,25 @@ public class MenuBuildUtils {
 						
 						for ( DownloadManager dm: (DownloadManager[])target ){
 						
-							DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
-							
-							if ( files.length == 1 ){
+							if ( torrent ){
 								
-								//if ( files[0].getAccessMode() == DiskManagerFileInfo.READ ){
+								File tf = new File( dm.getTorrentFileName());
 								
-								if ( Utils.fileExistsWithTimeout( files[0].getFile(true))){
+								if ( Utils.fileExistsWithTimeout( tf )){
 									
-									Utils.launchFileExplicit( files[0], exe );
+									Utils.launchFileExplicit( tf.getAbsolutePath(), exe );
+								}
+							}else{
+								DiskManagerFileInfo[] files = dm.getDiskManagerFileInfoSet().getFiles();
+								
+								if ( files.length == 1 ){
+									
+									//if ( files[0].getAccessMode() == DiskManagerFileInfo.READ ){
+									
+									if ( Utils.fileExistsWithTimeout( files[0].getFile(true))){
+										
+										Utils.launchFileExplicit( files[0], exe );
+									}
 								}
 							}
 						}
@@ -1720,7 +1760,7 @@ public class MenuBuildUtils {
 		
 		moc_hist.add( 0, path );
 		
-		if ( moc_hist.size() > 10 ){
+		if ( moc_hist.size() > 50 ){	// user wants 50, if people complain too big then make it configurable
 			
 			moc_hist.remove( moc_hist.size()-1 );
 		}

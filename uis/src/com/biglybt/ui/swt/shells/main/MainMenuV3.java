@@ -296,6 +296,20 @@ public class MainMenuV3
 						}
 					});
 
+			SideBar sidebar = (SideBar) SkinViewManager.getByClass(SideBar.class);
+			if (sidebar != null) {
+				if ( !sidebar.isVisible()){
+					
+					MenuItem itemSideBar = MenuFactory.createTopLevelMenuItem(viewMenu,	"");
+					
+					itemSideBar.setText( "    ..." );
+					
+					Menu menuSideBar = itemSideBar.getMenu();
+					
+					sidebar.buildDropDownMenu( menuSideBar );
+				}
+			}
+			
 			if (COConfigurationManager.getIntParameter("User Mode") > 1) {
 
 				SWTSkinObject plugin_bar = skin.getSkinObject(SkinConstants.VIEWID_PLUGINBAR);
@@ -355,12 +369,14 @@ public class MainMenuV3
 				"ConfigView.section.style.status.show_nat",
 				"ConfigView.section.style.status.show_ddb",
 				"ConfigView.section.style.status.show_ipf",
+				"label.quick.net.info",
 			};
 			final String[] statusAreaConfig = {
 				"Status Area Show SR",
 				"Status Area Show NAT",
 				"Status Area Show DDB",
 				"Status Area Show IPF",
+				"Status Area Show NI",
 			};
 
 			for (int i = 0; i < statusAreaConfig.length; i++) {
@@ -477,7 +493,7 @@ public class MainMenuV3
 					}
 					String tableID = tv.getTableID();
 					new TableColumnSetupWindow(tv.getDataSourceType(), tableID, null, focusedRow,
-							TableStructureEventDispatcher.getInstance(tableID)).open();
+							TableStructureEventDispatcher.getInstance(tableID), false );
 				}
 			});
 			

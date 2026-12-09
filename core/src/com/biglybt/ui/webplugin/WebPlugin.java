@@ -29,6 +29,7 @@ import java.io.*;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.util.*;
 import java.util.zip.GZIPOutputStream;
@@ -83,6 +84,7 @@ WebPlugin
 	public static final String	PR_ENABLE_I2P				= "EnableI2P";					// Boolean
 	public static final String	PR_ENABLE_TOR				= "EnableTor";					// Boolean
 	public static final String	PR_ENABLE_UPNP				= "EnableUPNP";					// Boolean
+	public static final String	PR_REVERSE_PROXY			= "ReverseProxy";				// Boolean
 
 	public static final String	PROPERTIES_MIGRATED		= "Properties Migrated";
 	//public static final String	CONFIG_MIGRATED			= "Config Migrated";
@@ -125,8 +127,17 @@ WebPlugin
 	public static final String	CONFIG_UPNP_ENABLE				= "UPnP Enable";
 	public 				boolean	CONFIG_UPNP_ENABLE_DEFAULT		= true;
 
+	public static final String	CONFIG_REVERSE_PROXY			= "Reverse Proxy";
+	public 				boolean	CONFIG_REVERSE_PROXY_DEFAULT	= false;
+	
+	public static final String	CONFIG_I2P_ENABLE				= "I2P Enable";
+	public 				boolean	CONFIG_I2P_ENABLE_DEFAULT		= true;
+	
+	public static final String	CONFIG_TOR_ENABLE				= "Tor Enable";
+	public 				boolean	CONFIG_TOR_ENABLE_DEFAULT		= true;
+
 	public static final String 	CONFIG_HOME_PAGE				= PR_HOME_PAGE;
-	public  		 String 	CONFIG_HOME_PAGE_DEFAULT		= "index.html";
+	public  			String 	CONFIG_HOME_PAGE_DEFAULT		= "index.html";
 
 	public static final String 	CONFIG_ROOT_DIR					= PR_ROOT_DIR;
 	public        		String 	CONFIG_ROOT_DIR_DEFAULT			= "";
@@ -167,10 +178,14 @@ WebPlugin
 
 	private StringParameter			param_access;
 
+	private BooleanParameter		param_i2p_enable;
 	private InfoParameter			param_i2p_dest;
+	
+	private BooleanParameter		param_tor_enable;
 	private InfoParameter			param_tor_dest;
 
 	private BooleanParameter		p_upnp_enable;
+	private BooleanParameter		p_reverse_proxy;
 
 	private BooleanParameter		pw_enable;
 	private StringParameter			p_user_name;
@@ -312,6 +327,27 @@ WebPlugin
 			CONFIG_UPNP_ENABLE_DEFAULT	= pr_enable_upnp.booleanValue();
 		}
 
+		Boolean	pr_reverse_proxy = (Boolean)properties.get(PR_REVERSE_PROXY);
+
+		if ( pr_reverse_proxy != null ){
+
+			CONFIG_REVERSE_PROXY_DEFAULT = pr_reverse_proxy.booleanValue();
+		}
+		
+		Boolean	pr_i2p_enable = (Boolean)properties.get(PR_ENABLE_I2P);
+
+		if ( pr_i2p_enable != null ){
+
+			CONFIG_I2P_ENABLE_DEFAULT = pr_i2p_enable.booleanValue();
+		}
+		
+		Boolean	pr_tor_enable = (Boolean)properties.get(PR_ENABLE_TOR);
+
+		if ( pr_tor_enable != null ){
+
+			CONFIG_TOR_ENABLE_DEFAULT = pr_tor_enable.booleanValue();
+		}
+		
 		Boolean	pr_hide_resource_config = (Boolean)properties.get( PR_HIDE_RESOURCE_CONFIG );
 
 		log = (LoggerChannel)properties.get( PR_LOG );
@@ -565,9 +601,39 @@ WebPlugin
 		param_bind.addListener( update_server_listener );
 		param_protocol.addListener( update_server_listener );
 
+		param_i2p_enable =
+				config_model.addBooleanParameter2(
+								CONFIG_I2P_ENABLE,
+								"webui.i2penable",
+								CONFIG_I2P_ENABLE_DEFAULT );
+		
+		param_i2p_enable.setVisible( false );
+		
+		network_dispatcher.dispatch(()->{
+			param_i2p_enable.setVisible( 
+					AEProxyFactory.hasPluginServerProxy(
+							plugin_interface.getPluginName(),
+							AENetworkClassifier.AT_I2P ));
+		});
+
 		param_i2p_dest = config_model.addInfoParameter2( "webui.i2p_dest", "" );
 		param_i2p_dest.setVisible( false );
 
+		param_tor_enable =
+				config_model.addBooleanParameter2(
+								CONFIG_TOR_ENABLE,
+								"webui.torenable",
+								CONFIG_TOR_ENABLE_DEFAULT );
+		
+		param_tor_enable.setVisible( false );
+		
+		network_dispatcher.dispatch(()->{
+			param_tor_enable.setVisible( 
+					AEProxyFactory.hasPluginServerProxy(
+							plugin_interface.getPluginName(),
+							AENetworkClassifier.AT_TOR ));
+		});
+		
 		param_tor_dest = config_model.addInfoParameter2( "webui.tor_dest", "" );
 		param_tor_dest.setVisible( false );
 
@@ -583,17 +649,17 @@ WebPlugin
 							"webui.upnpenable",
 							CONFIG_UPNP_ENABLE_DEFAULT );
 
-		p_upnp_enable.addListener(
-			new ParameterListener()
-			{
-				@Override
-				public void
-				parameterChanged(
-					Parameter param )
-				{
-					setupUPnP();
-				}
-			});
+		p_upnp_enable.addListener((p)->setupUPnP());
+			
+		p_reverse_proxy =
+				config_model.addBooleanParameter2(
+								CONFIG_REVERSE_PROXY,
+								"webui.reverse.proxy",
+								CONFIG_REVERSE_PROXY_DEFAULT );
+	
+		p_reverse_proxy.setMinimumRequiredUserMode( Parameter.MODE_INTERMEDIATE );
+		
+		p_reverse_proxy.addListener( update_server_listener );
 
 		plugin_interface.addListener(
 				new PluginListener()
@@ -703,7 +769,7 @@ WebPlugin
 		config_model.createGroup(
 			"ConfigView.section.server",
 			new Parameter[]{
-				param_port, param_bind, param_protocol, param_i2p_dest, param_tor_dest, p_upnp_enable,
+				param_port, param_bind, param_protocol, param_i2p_enable, param_i2p_dest, param_tor_enable, param_tor_dest, p_upnp_enable, p_reverse_proxy,
 			});
 
 		param_home 		= config_model.addStringParameter2(	CONFIG_HOME_PAGE, "webui.homepage", CONFIG_HOME_PAGE_DEFAULT );
@@ -894,7 +960,7 @@ WebPlugin
 					parameterChanged(
 						Parameter param )
 					{
-						updatePairing( p_sid );
+						updatePairing( p_sid, "Parameter '" + param.getLabelText() + "' changed" );
 
 						setupUPnP();
 					}
@@ -1194,9 +1260,10 @@ WebPlugin
 
 		if ( !file_root.exists()){
 
-			String	error = "WebPlugin: root dir '" + file_root + "' doesn't exist";
-
-			log.log( LoggerChannel.LT_ERROR, error );
+			// assume resource coming from jar, not an error
+			
+			// String	error = "WebPlugin: root dir '" + file_root + "' doesn't exist";
+			// log.log( LoggerChannel.LT_ERROR, error );
 
 		}else if ( !file_root.isDirectory()){
 
@@ -1381,6 +1448,20 @@ WebPlugin
 				}
 			}
 
+			Map<String,Object>		tc_properties = new HashMap<>();
+
+			Boolean prop_non_blocking = (Boolean)properties.get( PR_NON_BLOCKING );
+
+			if ( prop_non_blocking != null && prop_non_blocking ){
+
+				tc_properties.put( Tracker.PR_NON_BLOCKING, true );
+			}
+			
+			if ( p_reverse_proxy.getValue()){
+					
+				tc_properties.put( Tracker.PR_REVERSE_PROXY, true );
+			}
+			
 			if ( tracker_context != null ){
 
 				URL	url = tracker_context.getURLs()[0];
@@ -1389,9 +1470,12 @@ WebPlugin
 				int			existing_port		= url.getPort()==-1?url.getDefaultPort():url.getPort();
 				InetAddress existing_bind_ip 	= tracker_context.getBindIP();
 
+				Map<String,Object> existing_properties = tracker_context.getProperties();
+				
 				if ( 	( existing_port == requested_port || requested_port == 0 ) &&
 						existing_protocol.equalsIgnoreCase( protocol_str ) &&
-						sameAddress( bind_ip, existing_bind_ip )){
+						sameAddress( bind_ip, existing_bind_ip ) && 
+						tc_properties.equals( existing_properties )){
 
 					return;
 				}
@@ -1403,21 +1487,13 @@ WebPlugin
 
 			int	protocol = protocol_str.equalsIgnoreCase( "HTTP")?Tracker.PR_HTTP:Tracker.PR_HTTPS;
 
-			Map<String,Object>		tc_properties = new HashMap<>();
-
-			Boolean prop_non_blocking = (Boolean)properties.get( PR_NON_BLOCKING );
-
-			if ( prop_non_blocking != null && prop_non_blocking ){
-
-				tc_properties.put( Tracker.PR_NON_BLOCKING, true );
-			}
-
 			log.log( 	LoggerChannel.LT_INFORMATION,
 						"Server initialisation: port=" + requested_port +
 						(bind_ip == null?"":(", bind=" + bind_str + "->" + bind_ip + ")")) +
 						", protocol=" + protocol_str +
 						(root_dir.length()==0?"":(", root=" + root_dir )) +
-						(properties.size()==0?"":(", props=" + properties )));
+						(properties.size()==0?"":(", props=" + properties ))+
+						(tc_properties.size()==0?"":(", tc_props=" + tc_properties )));
 
 			tracker_context =
 				plugin_interface.getTracker().createWebContext(
@@ -1426,9 +1502,7 @@ WebPlugin
 
 			int server_port = getServerPort();
 			
-			Boolean prop_enable_i2p = (Boolean)properties.get( PR_ENABLE_I2P );
-
-			if ( prop_enable_i2p == null || prop_enable_i2p ){
+			if ( param_i2p_enable.getValue()){
 
 				network_dispatcher.dispatch(
 					new AERunnable()
@@ -1467,7 +1541,7 @@ WebPlugin
 
 									if ( p_sid != null ){
 
-										updatePairing( p_sid );
+										updatePairing( p_sid, "I2P destination" );
 									}
 								}
 							}
@@ -1475,9 +1549,7 @@ WebPlugin
 					});
 			}
 
-			Boolean prop_enable_tor = (Boolean)properties.get( PR_ENABLE_TOR );
-
-			if ( prop_enable_tor == null || prop_enable_tor ){
+			if ( param_tor_enable.getValue()){
 
 				network_dispatcher.dispatch(
 					new AERunnable()
@@ -1516,7 +1588,7 @@ WebPlugin
 
 									if ( p_sid != null ){
 
-										updatePairing( p_sid );
+										updatePairing( p_sid, "Tor destination" );
 									}
 								}
 							}
@@ -1675,6 +1747,8 @@ WebPlugin
 					{
 						boolean	result;
 
+						String error = null;
+
 						boolean	auto_auth =  param_auto_auth != null && param_auto_auth.getValue();
 
 						if ( !pw_enable.getValue()){
@@ -1724,9 +1798,11 @@ WebPlugin
 										}
 									}
 								}
-																
-								result = false;
+									
+								String client_net = AENetworkClassifier.categoriseAddress( client_address );
 								
+								result = false;
+																
 								String msg	= "";
 								
 								boolean port_ok = false;
@@ -1736,6 +1812,27 @@ WebPlugin
 								for ( String a: allowed ){
 								
 									a = a.trim();
+									
+									if ( a.equalsIgnoreCase( "I2P" )){
+									
+											// allow all I2P
+											// if you have specific I2P client addresses then add them to whitelist explicitly (with explicit port of 80)
+										
+										if ( client_net == AENetworkClassifier.AT_I2P ){
+										
+											result = true;
+										
+											break;
+										}
+									}else if ( a.equalsIgnoreCase( "Tor" )){
+										
+										// no idea of the client's identity as we just get a local connection on localhost/bind address
+										// so authorise these via localhost/bind address details...
+										
+										// result = true;
+										
+										// break;
+									}
 									
 									int explicit_port = -1;
 									
@@ -1883,7 +1980,7 @@ WebPlugin
 								if ( !result ){
 									
 									
-									log.log( "Access denied: No password and " + msg + " (" + client_address + ")");
+									error = "Access denied: No password and " + msg + " (" + client_address + ")";
 								}
 							}
 						}else{
@@ -1897,7 +1994,7 @@ WebPlugin
 
 							if ( !user.equals( p_user_name.getValue())){
 
-								log.log( "Access denied: Incorrect user name: " + user + " (" + client_address + ")" );
+								error = "Access denied: Incorrect user name: " + user + " (" + client_address + ")";
 								
 								result = false;
 
@@ -1918,7 +2015,7 @@ WebPlugin
 								
 								if ( !result ){
 									
-									log.log( "Access denied: Incorrect password" + " (" + client_address + ")" );
+									error = "Access denied: Incorrect password" + " (" + client_address + ")";
 								}
 							}
 						}
@@ -1948,6 +2045,16 @@ WebPlugin
 							result = hasOurCookie( getHeaderField( headers, "Cookie" ));
 						}
 
+						if ( !result ){
+							
+							if ( error == null ){
+								
+								error = "Access denied";
+							}
+							
+							log.log( error );
+						}
+						
 						return( result );
 					}
 
@@ -2289,7 +2396,8 @@ WebPlugin
 
 	protected void
 	updatePairing(
-		String		sid )
+		String		sid,
+		String		reason )
 	{
 		PairingManager pm = PairingManagerFactory.getSingleton();
 
@@ -2299,7 +2407,7 @@ WebPlugin
 
 			PairingConnectionData cd = service.getConnectionData();
 
-			log( "Updating pairing information" );
+			log( "Updating pairing information - " + reason );
 
 			try{
 				updatePairing( cd );
@@ -2391,8 +2499,16 @@ WebPlugin
 		
 		if ( bind_ip.isAnyLocalAddress()){
 
-			address = NetworkAdmin.getSingleton().getLoopbackAddress();
-			
+			InetAddress bip = NetworkAdmin.getSingleton().getSingleHomedServiceBindAddress();
+
+			if ( bip == null || bip.isAnyLocalAddress()){
+
+				address = NetworkAdmin.getSingleton().getLoopbackAddress();
+
+			}else{
+
+				address = bip;
+			}			
 		}else{
 
 			address = bind_ip;
@@ -2991,7 +3107,8 @@ WebPlugin
 			if ( redirect != null ){
 
 				try{
-					URL target = new URL( redirect );
+					URI target = new URI( redirect );	// https://github.com/BiglySoftware/BiglyBT/issues/3747
+														// URI validation is stronger than URL so it catches this
 
 					String	host = target.getHost();
 
@@ -3049,7 +3166,8 @@ WebPlugin
 			if ( redirect != null ){
 
 				try{
-					URL target = new URL( redirect );
+					URI target = new URI( redirect );	// https://github.com/BiglySoftware/BiglyBT/issues/3747
+														// URI validation is stronger than URL so it catches this
 
 					String	host = target.getHost();
 

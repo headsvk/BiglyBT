@@ -29,9 +29,11 @@ import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.*;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.*;
 
+import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.internat.MessageText;
 import com.biglybt.core.util.*;
 import com.biglybt.pifimpl.local.ui.menus.MenuItemImpl;
@@ -51,17 +53,26 @@ import com.biglybt.ui.swt.views.table.utils.TableColumnSWTUtils;
 import com.biglybt.pif.download.Download;
 import com.biglybt.pif.ui.menus.MenuManager;
 import com.biglybt.pif.ui.tables.*;
+import com.biglybt.pif.ui.tables.TableColumn;
 
 public abstract class TableViewSWT_Common
-	implements MouseListener, MouseMoveListener, SelectionListener, KeyListener, MenuDetectListener
+	implements MouseListener, MouseMoveListener, MouseTrackListener, SelectionListener, KeyListener, MenuDetectListener
 {
 
 	TableViewSWT<?> tv;
 	private long lCancelSelectionTriggeredOn = -1;
 	private long lastSelectionTriggeredOn = -1;
 
-	private static final int ASYOUTYPE_UPDATEDELAY = 300;
+	private static int ASYOUTYPE_UPDATEDELAY = 300;
 
+	static{
+		COConfigurationManager.addAndFireParameterListener(
+				"Filter Debounce ms",
+				(n)->{
+					ASYOUTYPE_UPDATEDELAY = COConfigurationManager.getIntParameter(n);
+				});
+	}
+	
 	private List<TableViewSWTMenuFillListener> listenersMenuFill = new ArrayList<>(
 			1);
 
@@ -243,7 +254,7 @@ public abstract class TableViewSWT_Common
 		}
 	}
 
-	TableRowCore lastClickRow;
+	TableRow lastClickRow;
 
 	@Override
 	public void mouseDown(MouseEvent e) {
@@ -287,11 +298,11 @@ public abstract class TableViewSWT_Common
 					}
 				}
 				if (tc.hasInplaceEditorListener() && e.button == 1
-						&& lastClickRow == cell.getTableRowCore()) {
-					tv.editCell(tv.getTableColumnByOffset(e.x), cell.getTableRowCore().getIndex());
+						&& lastClickRow == cell.getTableRow()) {
+					tv.editCell(tv.getTableColumnByOffset(e.x), cell.getTableRow().getIndex());
 				}
 				if (e.button == 1) {
-					lastClickRow = cell.getTableRowCore();
+					lastClickRow = cell.getTableRow();
 				}
 			} else if (row != null) {
 				TableRowMouseEvent event = createMouseEvent(row, e,
@@ -462,6 +473,16 @@ public abstract class TableViewSWT_Common
 		}
 	}
 
+	@Override
+	public void mouseEnter(MouseEvent e){
+	}
+	@Override
+	public void mouseExit(MouseEvent e){
+	}
+	@Override
+	public void mouseHover(MouseEvent e){
+	}
+	
 	@Override
 	public void widgetSelected(SelectionEvent e) {
 	}
@@ -680,7 +701,7 @@ public abstract class TableViewSWT_Common
 						if (filter.nextText != null
 								&& (force || !filter.nextText.equals(filter.text))) {
 							filter.text = filter.nextText;
-							filter.checker.filterSet(filter.text);
+							filter.checker.filterSet(filter.text, filter.regex);
 							tv.refilter();
 						}
 					}
@@ -914,6 +935,8 @@ public abstract class TableViewSWT_Common
  				}
  				TableRowCore[] rows = tv.getSelectedRows();
  				for (TableRowCore row : rows) {
+ 					row.setShown( true, true );
+					row.refresh( true, true );
  					if (row != rows[0]) {
  						sToClipboard += "\n";
  					}
@@ -1048,6 +1071,22 @@ public abstract class TableViewSWT_Common
 				});
 			}
 			
+			MenuItem itemRowDetails = new MenuItem(menu, SWT.PUSH);
+			Messages.setLanguageText(itemRowDetails,
+					"MyTorrentsView.menu.row.details");
+
+			itemRowDetails.addListener(SWT.Selection, new Listener() {
+				@Override
+				public void handleEvent(Event e) {
+					TableRowCore focusedRow = tv.getFocusedRow();
+					if (focusedRow == null || focusedRow.isRowDisposed()) {
+						focusedRow = tv.getRow(0);
+					}
+					String tableID = tv.getTableID();
+					new TableRowViewer(tv.getDataSourceType(), tableID, focusedRow );
+				}
+			});
+			
 			MenuItem itemChangeTable = new MenuItem(menu, SWT.PUSH);
 			Messages.setLanguageText(itemChangeTable,
 					"MyTorrentsView.menu.editTableColumns");
@@ -1069,7 +1108,7 @@ public abstract class TableViewSWT_Common
 		}
 		String tableID = tv.getTableID();
 		new TableColumnSetupWindow(tv.getDataSourceType(), tableID, column, focusedRow,
-				TableStructureEventDispatcher.getInstance(tableID)).open();
+				TableStructureEventDispatcher.getInstance(tableID), false);
 	}
 
 
@@ -1194,24 +1233,152 @@ public abstract class TableViewSWT_Common
 
 			});
 			
+			if ( column.getIconReference() != null ){
+				
+				final MenuItem showIcon = new MenuItem(menu, SWT.CHECK);
+				Messages.setLanguageText(showIcon,
+						"pairing.ui.icon.show");
+
+				showIcon.setSelection( column.getIconReferenceEnabled());
+				
+				showIcon.addListener(SWT.Selection, e -> {
+					column.setIconReferenceEnabled( !column.getIconReferenceEnabled());
+					String tableID = tv.getTableID();
+					TableStructureEventDispatcher.getInstance(
+							tableID).tableStructureChanged(false, null);
+				});
+			}
+				
+				// alignment
+			
+			
+			final MenuItem itemAlign = new MenuItem(menu, SWT.CASCADE);
+			Messages.setLanguageText(itemAlign, "label.alignment"); 
+
+			Menu menuAlign = new Menu(menu.getShell(), SWT.DROP_DOWN);
+			itemAlign.setMenu(menuAlign);
+			
+				// left
+			
+			MenuItem itemAlignLeft = new MenuItem(menuAlign, SWT.RADIO);
+			Messages.setLanguageText(itemAlignLeft, "label.left");
+			itemAlignLeft.addListener(SWT.Selection, (e)->{
+				column.setAlignment( TableColumn.ALIGN_LEAD );
+				column.invalidateCells();
+			});
+			
+				// centre
+				
+			MenuItem itemAlignCentre = new MenuItem(menuAlign, SWT.RADIO);
+			Messages.setLanguageText(itemAlignCentre, "label.center");
+			itemAlignCentre.addListener(SWT.Selection, (e)->{
+				column.setAlignment( TableColumn.ALIGN_CENTER );
+				column.invalidateCells();
+			});
+
+				// right
+				
+			MenuItem itemAlignRight = new MenuItem(menuAlign, SWT.RADIO);
+			Messages.setLanguageText(itemAlignRight, "label.right");
+			itemAlignRight.addListener(SWT.Selection, (e)->{
+				column.setAlignment( TableColumn.ALIGN_TRAIL );
+				column.invalidateCells();
+			});
+
+				// def
+			
+			MenuItem itemAlignDefault = new MenuItem(menuAlign, SWT.PUSH);
+			Messages.setLanguageText(itemAlignDefault, "label.default");
+			itemAlignDefault.addListener(SWT.Selection, (e)->{
+				column.reset( false, true, false, false );
+				column.invalidateCells();
+			});
+			
+			int align = column.getAlignment();
+			
+			itemAlignLeft.setSelection( align==TableColumn.ALIGN_LEAD );
+			itemAlignCentre.setSelection( align==TableColumn.ALIGN_CENTER );
+			itemAlignRight.setSelection( align==TableColumn.ALIGN_TRAIL );
+			
+				// colors
+						
+			final MenuItem itemColour = new MenuItem(menu, SWT.CASCADE);
+			Messages.setLanguageText(itemColour, "label.color"); 
+	
+			Menu menuColour = new Menu(menu.getShell(), SWT.DROP_DOWN);
+			itemColour.setMenu(menuColour);
+			
+				// fg
+			
+			MenuItem itemColorFG = new MenuItem(menuColour, SWT.PUSH);
+			Messages.setLanguageText(itemColorFG, "label.foreground.color");
+			itemColorFG.addListener(SWT.Selection, (e)->{
+				int[] existing = column.getForegroundColor();
+				RGB rgb = Utils.showColorDialog( Utils.getDisplay().getActiveShell(), existing==null?null:new RGB(existing[0],existing[1],existing[2]));
+				if ( rgb != null ){
+					column.setForegroundColor(new int[]{rgb.red,rgb.green,rgb.blue});
+					column.invalidateCells();
+						// need this to force column to update :(
+					TableStructureEventDispatcher.getInstance(tv.getTableID()).tableStructureChanged(false, null);
+				}
+			});
+			
+				// bg
+			
+			MenuItem itemColorBG = new MenuItem(menuColour, SWT.PUSH);
+			Messages.setLanguageText(itemColorBG, "label.background.color");
+			itemColorBG.addListener(SWT.Selection, (e)->{
+				int[] existing = column.getBackgroundColor();
+				RGB rgb = Utils.showColorDialog( Utils.getDisplay().getActiveShell(), existing==null?null:new RGB(existing[0],existing[1],existing[2]));
+				if ( rgb != null ){
+					column.setBackgroundColor(new int[]{rgb.red,rgb.green,rgb.blue});
+					column.invalidateCells();
+						// need this to force column to update :(
+					TableStructureEventDispatcher.getInstance(tv.getTableID()).tableStructureChanged(false, null);
+				}
+			});
+
+				// def
+			
+			MenuItem itemColourDefault = new MenuItem(menuColour, SWT.PUSH);
+			Messages.setLanguageText(itemColourDefault, "label.default");
+			itemColourDefault.addListener(SWT.Selection, (e)->{
+				column.reset( false, false, true, true );
+				column.invalidateCells();
+				TableStructureEventDispatcher.getInstance(tv.getTableID()).tableStructureChanged(false, null);
+			});
+			
+				// size to preferred
+			
+			
 			final MenuItem itemPrefSize = new MenuItem(menu, SWT.PUSH);
 			Messages.setLanguageText(itemPrefSize, "table.columns.pref.size");
 			itemPrefSize.addListener(SWT.Selection, e -> Utils.execSWTThread(() -> {
 				column.setPreferredWidth(-1);
 
-				tv.runForAllRows(new TableGroupRowRunner() {
-					@Override
-					public void run(TableRowCore row) {
-						row.fakeRedraw( column.getName());
-					}
-				});
+				int done =
+					tv.runForAllRows(new TableGroupRowRunner() {
+						@Override
+						public void run(TableRowCore row) {
+							row.fakeRedraw( column.getName());
+						}
+					});
 
 				int pref = column.getPreferredWidth();
 
+				if ( done == 0 ){
+					
+					pref = Math.max( column.getMinWidth(), column.getPreferredHeaderWidth());
+				}
+				
 				if ( pref != -1 ){
 
 					column.setWidth( pref );
 				}
+				
+					// we need this to avoid scroll bars getting confused for some reason...
+				
+				TableStructureEventDispatcher.getInstance(tv.getTableID()).tableStructureChanged(false, null);
 			}));
 
 			new MenuItem(menu, SWT.SEPARATOR);
@@ -1280,13 +1447,13 @@ public abstract class TableViewSWT_Common
 		int originalHeight = tv.getRowDefaultHeight();
 		SpeedScaleShell optionShell = new SpeedScaleShell() {
 			@Override
-			public void setValue(int value) {
+			public void setValue(long value) {
 				super.setValue(value);
-				Utils.execSWTThreadLater(100, () -> tv.setRowHeight(getValue()));
+				Utils.execSWTThreadLater(100, () -> tv.setRowHeight((int)getValue()));
 			}
 
 			@Override
-			public String getStringValue(int value, String sValue) {
+			public String getStringValue(long value, String sValue) {
 				if (sValue != null) {
 					return sValue;
 				}
@@ -1303,7 +1470,7 @@ public abstract class TableViewSWT_Common
 					}), i * lineHeight + 2);
 		}
 		if (optionShell.open(null, tv.getRowDefaultHeight(), false)) {
-			tv.setRowHeight(optionShell.getValue());
+			tv.setRowHeight((int)optionShell.getValue());
 		} else {
 			tv.setRowHeight(originalHeight);
 		}

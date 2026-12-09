@@ -243,6 +243,10 @@ public class ConfigSectionInterfaceDisplaySWT
 			// other toolbar items
 
 		add(new BooleanParameterImpl(
+				"IconBar.visible." + TorrentUtil.TU_ITEM_PAUSE,
+				"v3.MainWindow.button.pause"), listToolbarItems);
+		
+		add(new BooleanParameterImpl(
 				"IconBar.visible." + TorrentUtil.TU_ITEM_RECHECK,
 				"MyTorrentsView.menu.recheck"), listToolbarItems);
 
@@ -379,11 +383,16 @@ public class ConfigSectionInterfaceDisplaySWT
 					MessageText.getString("sb.dblclick.action.independent"),
 				};
 
-				add(new IntListParameterImpl("Side Bar Double Click Action",
-						"sb.dblclick.action", new int[] {
-							0,
-							1,
-						}, pop_labs), listSideBar);
+			add(new IntListParameterImpl("Side Bar Double Click Action",
+					"sb.dblclick.action", new int[] {
+						0,
+						1,
+					}, pop_labs), listSideBar);
+			
+			
+			BooleanParameterImpl addToDash = new BooleanParameterImpl(
+					"Side Bar Hidden Add To Dash", "sidebar.hidden.add.to.dash");
+			add(addToDash, listSideBar);
 			
 			ParameterGroupImpl group = add(new ParameterGroupImpl("v3.MainWindow.menu.view.sidebar", listSideBar));
 			
@@ -403,6 +412,8 @@ public class ConfigSectionInterfaceDisplaySWT
 				"ConfigView.section.style.status.show_ddb"), listStatusBar);
 		add(new BooleanParameterImpl("Status Area Show IPF",
 				"ConfigView.section.style.status.show_ipf"), listStatusBar);
+		add(new BooleanParameterImpl("Status Area Show NI",
+				"label.quick.net.info"), listStatusBar);
 		add(new BooleanParameterImpl("status.rategraphs",
 				"ConfigView.section.style.status.show_rategraphs"), listStatusBar);
 

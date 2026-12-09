@@ -117,6 +117,8 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 	public static final int VIEW_TYPE_DEFAULT			= 1;
 	public static final int VIEW_TYPE_SHARING			= 2;
 
+	private static final int PF_WELCOME_SHOWN	= 0x0001;
+	
 	public static final String RSS_ITEMS_UNAVAILABLE = "RSS items unavailable until you accept Chat terms and conditions";
 
 	private BuddyPlugin			plugin;
@@ -712,6 +714,42 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 	}
 
+	private boolean
+	getPrivateFlag(
+		String		net,
+		String		key,
+		int			flag )
+	{
+		int flags = getIntOption(net, key, "pflag", 0 );
+		
+		return(( flags & flag ) != 0 );
+	}
+
+	private void
+	setPrivateFlag(
+		String		net,
+		String		key,
+		int			flag,
+		boolean		b )
+	{
+		int flags = getIntOption(net, key, "pflag", 0 );
+		
+		int new_flags = flags;
+		
+		if ( b ){
+			
+			new_flags |= flag;
+		}else{
+			
+			new_flags &= ~flag;
+		}
+		
+		if ( flags != new_flags ){
+			
+			setIntOption(net, key, "pflag", new_flags );
+		}
+	}
+	
 		// auto-mute
 
 	private boolean
@@ -907,7 +945,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		String		net,
 		String		key,
 		String		name,
-		int		def )
+		int			def )
 	{
 		Object	obj = getGenericOption(net, key, name);
 
@@ -927,7 +965,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		String		value )
 	{
 		try{
-			setByteArrayOption( net, key, name, value.getBytes( "UTF-8" ));
+			setByteArrayOption( net, key, name, value.getBytes( Constants.UTF_8 ));
 
 		}catch( Throwable e ){
 
@@ -946,7 +984,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		if ( bytes != null ){
 
 			try{
-				return( new String( bytes, "UTF-8" ));
+				return( new String( bytes, Constants.UTF_8 ));
 
 			}catch( Throwable e ){
 
@@ -987,7 +1025,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		String	key )
 	{
 		try{
-			return( Base32.encode( key.getBytes( "UTF-8" )));
+			return( Base32.encode( key.getBytes( Constants.UTF_8 )));
 
 		}catch( Throwable e ){
 
@@ -1002,7 +1040,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		String		key )
 	{
 		try{
-			return( new String( Base32.decode( key ),"UTF-8" ));
+			return( new String( Base32.decode( key ), Constants.UTF_8 ));
 
 		}catch( Throwable e ){
 
@@ -1399,7 +1437,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 										checked.add( tracker );
 										
 										try{
-											String config_key = "azbuddy.dchat.autotracker.host." + Base32.encode( tracker.getBytes( "UTF-8" ));
+											String config_key = "azbuddy.dchat.autotracker.host." + Base32.encode( tracker.getBytes( Constants.UTF_8 ));
 										
 											boolean done = COConfigurationManager.getBooleanParameter( config_key, false );
 											
@@ -1504,7 +1542,78 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 	protected void
 	closedown()
 	{
+		if ( azmsgsync_pi != null ){
+			
+				// clear up any dead download chat configs as they build up...
+			
+			try{
+				List<Map<String,Object>> reply = (List<Map<String,Object>>)azmsgsync_pi.getIPC().invoke( "listMessageHandlers", new Object[]{ new HashMap<String,Object>() });
+				
+				for ( Map<String,Object> map: reply ){
+					
+					String key = new String((byte[])map.get( "key" ), Constants.UTF_8 );
+					
+					if ( BuddyPluginUtils.isUnknownDownloadChatKey( key )){
+						
+						try{
+							String net = (String)map.get( "network" );
+							
+							if ( getFavourite( net, key )){
+							
+								continue;
+							}
+							
+							azmsgsync_pi.getIPC().invoke( "destroyMessageHandler", new Object[]{ map });
+							
+						}catch( Throwable e ){
+							
+							Debug.out( e );
+						}
+					}
+				}
+				
+			}catch( Throwable e ){
+				
+				Debug.out( e );
+			}
+		}
+		
+		synchronized( opts_map ){
+			
+			boolean dirty = false;
+			
+			Iterator<String> it = opts_map.keySet().iterator();
+			
+			while( it.hasNext()){
+				
+				String 	net_key = it.next();
 
+				String[] bits = net_key.split( ":", 2 );
+
+				String key	= decodeKey( bits[1] );
+				
+				if ( BuddyPluginUtils.isUnknownDownloadChatKey( key )){
+					
+					String net = bits[0];
+					
+					if ( getFavourite( net, key )){
+						
+						continue;
+					}
+					
+					it.remove();
+					
+					dirty = true;
+				}
+			}
+			
+			if ( dirty ){
+			
+				COConfigurationManager.setParameter( "azbuddy.dchat.optsmap", opts_map );
+				
+				COConfigurationManager.setDirty();
+			}
+		}
 	}
 
 	private void
@@ -1778,7 +1887,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 			ByteArrayOutputStream baos = new ByteArrayOutputStream( 10*1024 );
 
-			PrintWriter pw = new PrintWriter( new OutputStreamWriter( baos, "UTF-8" ));
+			PrintWriter pw = new PrintWriter( new OutputStreamWriter( baos, Constants.UTF_8 ));
 
 			pw.println( "<?xml version=\"1.0\" encoding=\"utf-8\"?>" );
 
@@ -2301,7 +2410,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 		try{
 
-			pw = new PrintWriter( new OutputStreamWriter( FileUtil.newFileOutputStream( log_file, true ), "UTF-8" ));
+			pw = new PrintWriter( new OutputStreamWriter( FileUtil.newFileOutputStream( log_file, true ), Constants.UTF_8 ));
 
 			SimpleDateFormat time_format 	= new SimpleDateFormat( "yyyy/MM/dd HH:mm" );
 
@@ -2390,11 +2499,11 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 		Map<String,Object>		options = new HashMap<>();
 
-		options.put( "import_data", import_data.getBytes( "UTF-8" ));
+		options.put( "import_data", import_data.getBytes( Constants.UTF_8 ));
 
 		Map<String,Object> reply = (Map<String,Object>)azmsgsync_pi.getIPC().invoke( "importMessageHandler", new Object[]{ options } );
 
-		String	key			= new String((byte[])reply.get( "key" ), "UTF-8" );
+		String	key			= new String((byte[])reply.get( "key" ), Constants.UTF_8 );
 		String	network	 	= (String)reply.get( "network" );
 		Object	handler 	= reply.get( "handler" );
 
@@ -2990,11 +3099,15 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 				Map<String,Object>		options = new HashMap<>();
 
 				options.put( "network", network );
-				options.put( "key", key.getBytes( "UTF-8" ));
+				options.put( "key", key.getBytes( Constants.UTF_8 ));
 
-				options.put( "timeout", 60*1000 );
+				if ( network == AENetworkClassifier.AT_PUBLIC ){
 
-				if ( network != AENetworkClassifier.AT_PUBLIC ){
+					options.put( "timeout", 30*1000 );
+
+				}else{
+					
+					options.put( "timeout", 60*1000 );
 
 					options.put( "server_id", getSharedAnonEndpoint()?"dchat_shared":"dchat" );
 				}
@@ -3229,7 +3342,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		
 		private volatile String		last_bind_fail = null;
 		
-		private boolean		destroyed;
+		private volatile boolean		destroyed;
 
 		private
 		ChatInstance(
@@ -3365,8 +3478,13 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		
 		protected void
 		addReference()
-		{
+		{			
 			synchronized( chat_lock ){
+
+				if ( isDestroyed()){
+					
+					Debug.out( "Adding reference to a destroyed chat..." );
+				}
 
 				if ( virtual_reference_count > 0 ){
 					
@@ -3697,6 +3815,16 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 			BuddyPluginBeta.this.setDisplayName( network, key, str );
 		}
 		
+		public String
+		getDisplayNameEx()
+		{
+			String str = getDisplayName();
+			if ( str == null ){
+				str = getName();
+			}
+			return( str );
+		}
+		
 		private void
 		setSpammer(
 			ChatParticipant		participant,
@@ -4006,7 +4134,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 							Map<String,Object>		options = new HashMap<>();
 
 							options.put( "network", network );
-							options.put( "key", key.getBytes( "UTF-8" ));
+							options.put( "key", key.getBytes( Constants.UTF_8 ));
 
 							if ( private_target != null ){
 
@@ -4080,7 +4208,12 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 				
 				if ( key.startsWith( "General: ") || key.startsWith( Constants.APP_NAME + ": General: " )){
 
-					sendLocalMessage( "!*" + MessageText.getString( "azbuddy.dchat.welcome.general" ) + "*!", null, ChatMessage.MT_INFO );
+					if ( !getPrivateFlag( network, key, PF_WELCOME_SHOWN )){
+					
+						setPrivateFlag( network, key, PF_WELCOME_SHOWN, true );
+						
+						sendLocalMessage( "!*" + MessageText.getString( "azbuddy.dchat.welcome.general" ) + "*!", null, ChatMessage.MT_INFO );
+					}
 				}
 			}
 		}
@@ -4679,12 +4812,27 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 			if ( remainder_set.size() > 0 ){
 
-					// these are messages not part of any chain so sort based on time
+					// these are messages not part of any chain so sort based on sequence or time
 
-				List<ChatMessage>	remainder = new ArrayList<>(remainder_set);
-
-				Collections.sort(
-						remainder,
+				List<ChatMessage>	with_seq	= new ArrayList<>(remainder_set.size());
+				List<ChatMessage>	without_seq = new ArrayList<>(remainder_set.size());
+			
+				for (ChatMessage m: remainder_set ){
+					
+					if ( m.getSequence() == 0 && m.getPreviousID() == null ){
+						
+						without_seq.add( m );
+						
+					}else{
+					
+						with_seq.add( m );
+					}
+				}
+				
+				if ( !with_seq.isEmpty()){
+				
+					Collections.sort(
+						with_seq,
 						new Comparator<ChatMessage>()
 						{
 							@Override
@@ -4697,7 +4845,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 								long t2 = m2.getSequence();
 
 								if ( t1 == t2 ){
-									
+											
 									t1 = m1.getTimeStamp();
 									t2 = m2.getTimeStamp();
 								}
@@ -4713,15 +4861,48 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 								}
 							}
 						});
+				}
+				
+				if ( !without_seq.isEmpty()){
+					
+					Collections.sort(
+						without_seq,
+						new Comparator<ChatMessage>()
+						{
+							@Override
+							public int
+							compare(
+								ChatMessage m1,
+								ChatMessage m2 )
+							{
+								long	t1 = m1.getTimeStamp();
+								long	t2 = m2.getTimeStamp();
+							
+								long l = t1 - t2;
 
+								if ( l < 0 ){
+									return( -1 );
+								}else if ( l > 0 ){
+									return( 1 );
+								}else{
+									return( m1.getUID() - m2.getUID());
+								}
+							}
+						});
+				}
+								
 				if ( result == null ){
 
-					result = remainder;
+					result = with_seq;
 
 				}else{
 
-					result = merge( result, remainder );
+					result = merge( result, with_seq );
 				}
+				
+					// finally merge in any timestamp only messages
+									
+				result = merge( result, without_seq );
 			}
 
 			if ( result == null ){
@@ -4870,11 +5051,27 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 			List<ChatMessage>		list1,
 			List<ChatMessage>		list2 )
 		{
+			if ( list1.isEmpty()){
+				
+				return( list2 );
+				
+			}else if ( list2.isEmpty()){
+				
+				return( list1 );
+			}
+			
 			int	size1 = list1.size();
 			int size2 = list2.size();
 
+			int total = size1 + size2;
+			
 			List<ChatMessage>	result = new ArrayList<>(size1 + size2);
 
+			if ( total == 0 ){
+				
+				return( result );
+			}
+			
 			int	pos1 = 0;
 			int pos2 = 0;
 
@@ -4906,8 +5103,13 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 					long t1 = m1.getSequence();
 					long t2 = m2.getSequence();
 
-					if ( t1 == t2 ){
-						
+						// if sequence numbers are the same or either message is missing sequence + prev info then
+						// we only have timestamp to use for ordering
+					
+					if (	( t1 == t2 ) ||
+							( t1 == 0 && m1.getPreviousID() == null ) ||
+							( t2 == 0 && m2.getPreviousID() == null )){
+							
 						t1 = m1.getTimeStamp();
 						t2 = m2.getTimeStamp();
 					}
@@ -5820,14 +6022,14 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 					if ( o_message instanceof String ){
 
-						payload.put( "msg", ((String)o_message).getBytes( "UTF-8" ));
+						payload.put( "msg", ((String)o_message).getBytes( Constants.UTF_8 ));
 
 					}else{
 
 						payload.put( "msg", (byte[])o_message );
 					}
 
-					payload.put( "nick", getNickname( false ).getBytes( "UTF-8" ));
+					payload.put( "nick", getNickname( false ).getBytes( Constants.UTF_8 ));
 
 					if ( prev_message != null ){
 
@@ -6405,7 +6607,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 		public boolean
 		isDestroyed()
-		{
+		{				
 			return( destroyed );
 		}
 
@@ -6419,6 +6621,8 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		destroy(
 			boolean		force )
 		{
+			boolean do_destroy;
+
 			synchronized( chat_lock ){
 
 				if ( force ){
@@ -6438,86 +6642,94 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 						return;
 					}
 				}
+				
+				if ( !( keep_alive || (have_interest && !is_private_chat ))){
+
+					do_destroy = !destroyed;
+					
+					if ( do_destroy ){
+					
+						destroyed = true;
+					}
+				}else{
+					
+					do_destroy = false;
+				}
 			}
 
-			if ( !( keep_alive || (have_interest && !is_private_chat ))){
+			if ( do_destroy ){
+				
+				for ( ChatListener l: listeners ){
 
-				if ( !destroyed ) {
-					
-					destroyed = true;
+					try{
+						l.stateChanged( false );
+
+					}catch( Throwable e ){
+
+						Debug.out( e );
+					}
+				}
+				
+				try{
+					if ( handler != null ){
 	
-					for ( ChatListener l: listeners ){
+						if ( is_private_chat ){
+	
+							Map<String,Object>		flags = new HashMap<>();
+	
+							flags.put( FLAGS_MSG_STATUS_KEY, FLAGS_MSG_STATUS_CHAT_QUIT );
+	
+							sendMessageSupport( "", flags, new HashMap<String, Object>());
+						}
+	
+						Map<String,Object>		options = new HashMap<>();
 
-						try{
-							l.stateChanged( false );
+						options.put( "handler", handler );
+	
+						Map<String,Object> reply = (Map<String,Object>)msgsync_pi.getIPC().invoke( "removeMessageHandler", new Object[]{ options } );
+					}
+				}catch( Throwable e ){
 
-						}catch( Throwable e ){
+					Debug.out( e );
 
-							Debug.out( e );
+				}finally{
+
+					String meta_key = network + ":" + key;
+
+					ChatInstance	removed = null;
+
+					synchronized( chat_instances_map ){
+
+						ChatInstance inst = chat_instances_map.remove( meta_key );
+
+						if ( inst != null ){
+
+							removed = inst;
+
+							chat_instances_list.remove( inst );
+						}
+
+						if ( chat_instances_map.size() == 0 ){
+
+							if ( timer != null ){
+
+								timer.cancel();
+
+								timer = null;
+							}
 						}
 					}
-					
-					try{
-						if ( handler != null ){
-		
-							if ( is_private_chat ){
-		
-								Map<String,Object>		flags = new HashMap<>();
-		
-								flags.put( FLAGS_MSG_STATUS_KEY, FLAGS_MSG_STATUS_CHAT_QUIT );
-		
-								sendMessageSupport( "", flags, new HashMap<String, Object>());
-							}
-		
-							Map<String,Object>		options = new HashMap<>();
-	
-							options.put( "handler", handler );
-		
-							Map<String,Object> reply = (Map<String,Object>)msgsync_pi.getIPC().invoke( "removeMessageHandler", new Object[]{ options } );
-						}
-					}catch( Throwable e ){
-	
-						Debug.out( e );
-	
-					}finally{
-	
-						String meta_key = network + ":" + key;
 
-						ChatInstance	removed = null;
+					if ( removed != null ){
 
-						synchronized( chat_instances_map ){
+						for ( ChatManagerListener l: BuddyPluginBeta.this.listeners ){
 
-							ChatInstance inst = chat_instances_map.remove( meta_key );
+							try{
+								l.chatRemoved( removed );
 
-							if ( inst != null ){
+							}catch( Throwable e ){
 
-								removed = inst;
-
-								chat_instances_list.remove( inst );
-							}
-
-							if ( chat_instances_map.size() == 0 ){
-
-								if ( timer != null ){
-
-									timer.cancel();
-
-									timer = null;
-								}
-							}
-						}
-
-						if ( removed != null ){
-
-							for ( ChatManagerListener l: BuddyPluginBeta.this.listeners ){
-
-								try{
-									l.chatRemoved( removed );
-
-								}catch( Throwable e ){
-
-									Debug.out( e );
-								}
+								Debug.out( e );
 							}
 						}
 					}
@@ -6732,10 +6944,25 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 				
 				if ( buddy != null ){
 					
+					if ( buddy.isTransient()){
+						
+							// we don't want to keep hitting a transient buddy
+							// when failing
+						
+						long age = getProfileDataAgeMillis();
+						
+						if ( age >= 0 && age < 60*60*1000 ){
+							
+							buddy.remove();
+							
+							return;
+						}
+					}
+					
 					buddy.getProfileInfo(
-						(profile_info)->{
-														
-							setProfileData( profile_info );
+						(profile_info, failed )->{
+								
+							setProfileData( profile_info, failed );
 							
 							if ( buddy.isTransient()){
 							
@@ -6901,19 +7128,26 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 		
 		public void
 		setProfileData(
-			List<String>		d )
+			List<String>		d,
+			boolean 			failed )
 		{
-			profile_data		= d;
+				// always record update time as this controls re-tries
+			
 			profile_data_set	= SystemTime.getMonotonousTime();
-			
-			profile_data_cache = null;
-			
-			if ( !isMe()){
+
+			if ( !failed ){
 				
-				setProperty( "profile", d );
+				profile_data		= d;
+						
+				profile_data_cache = null;
+				
+				if ( !isMe()){
+					
+					setProperty( "profile", d );
+				}
+				
+				chat.updated( this );
 			}
-			
-			chat.updated( this );
 		}
 		
 		private long
@@ -7710,13 +7944,13 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 
 					if ( msg_bytes != null ){
 
-						return( new String( msg_bytes, "UTF-8" ));
+						return( new String( msg_bytes, Constants.UTF_8 ));
 					}
 				}
 
 
 
-				return( new String((byte[])map.get( "content" ), "UTF-8" ));
+				return( new String((byte[])map.get( "content" ), Constants.UTF_8 ));
 
 			}catch( Throwable e ){
 
@@ -7930,7 +8164,7 @@ BuddyPluginBeta implements DataSourceImporter, AEDiagnosticsEvidenceGenerator {
 				if ( nick != null ){
 
 					try{
-						String str = new String( nick, "UTF-8" );
+						String str = new String( nick, Constants.UTF_8 );
 
 						if ( str.length() > 0 ){
 

@@ -390,6 +390,29 @@ AEPluginProxyHandler
 		return( proxy_list.contains( address ));
 	}
 
+	public static String
+	lookupPluginProxyURLHostRewrite(
+		String		host )
+	{
+		synchronized( proxy_map ){
+			
+			for ( WeakReference<PluginProxyImpl> ref: proxy_map.values()){
+				
+				PluginProxyImpl pp = ref.get();
+				
+				if ( pp != null ){
+					
+					if ( pp.getHost().equals( host )){
+						
+						return( pp.getURLHostRewrite());
+					}
+				}
+			}
+		}
+		
+		return( null );
+	}
+	
 	public static Boolean
 	testPluginHTTPProxy(
 		URL			url,
@@ -489,6 +512,36 @@ AEPluginProxyHandler
 		return( pis );
 	}
 
+	public static boolean
+	hasPluginServerProxy(
+		String					reason,
+		String					network )
+	{
+		waitForPlugins( plugin_init_max_wait );
+
+		checkPluginInstallation( network, reason );
+
+		PluginInterface pi = getPluginProxyForNetwork( network, false );
+
+		if ( pi == null ){
+
+			return( false );
+		}
+
+		Map<String,Object> options = new HashMap<>();
+
+		try{
+			IPCInterface ipc = pi.getIPC();
+
+			return( ipc.canInvoke( "getProxyServer", new Object[]{ reason, options }));
+
+		}catch( Throwable e ){
+
+		}
+
+		return( false );
+	}
+	
 	public static Map<String,Object>
 	getPluginServerProxy(
 		String					reason,
@@ -954,7 +1007,20 @@ AEPluginProxyHandler
 		public String
 		getHost()
 		{
-			return((String)proxy_details[1]);
+			Object obj = proxy_details[1];
+			
+			if ( obj instanceof String ){
+				
+				return((String)obj);
+				
+			}else if ( obj instanceof URL ){
+				
+				return(((URL)obj).getHost());
+				
+			}else{
+				
+				return( null );
+			}
 		}
 
 		@Override

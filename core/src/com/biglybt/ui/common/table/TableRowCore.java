@@ -117,6 +117,16 @@ public interface TableRowCore extends TableRow
 	public List<TableCellCore> refresh(boolean bDoGraphics, boolean bVisible);
 
 	/**
+	 *
+	 * @param shown
+	 * @param force
+	 *
+	 * @return true: changed
+	 */
+	
+	public boolean setShown(boolean shown, boolean force);
+
+	/**
 	 * like refresh, except a different name to confuse us.
 	 */
 	public void redraw();
@@ -128,12 +138,6 @@ public interface TableRowCore extends TableRow
 	public boolean
 	isHidden();
 	
-	/**
-	 * @return
-	 */
-	@Override
-	public TableView getView();
-
 	/**
 	 * @param event
 	 *
@@ -209,7 +213,7 @@ public interface TableRowCore extends TableRow
 
 	public boolean
 	sortSubRows( 
-		TableColumnCore col );
+		List<TableColumnCore> cols );
 	
 	/**
 	 * forces the cell to be refreshed/repainted onto an off-screen area so that any side-effects of the process

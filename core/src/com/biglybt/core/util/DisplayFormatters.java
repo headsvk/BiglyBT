@@ -414,6 +414,11 @@ DisplayFormatters
 	}
 
 	public static int
+	getXinBBase()
+	{
+		return( force_si_values?16:(use_si_units?16:10));
+	}
+	public static int
 	getKinB()
 	{
 		return( force_si_values?1024:(use_si_units?1024:1000));
@@ -680,7 +685,22 @@ DisplayFormatters
     }
 
     private static final SimpleDateFormat abs_df = new SimpleDateFormat( "yyyy/MM/dd HH:mm:ss" );
+    private static final SimpleDateFormat ydmhm_df = new SimpleDateFormat( "yyyy/MM/dd HH:mm" );
 
+    public static String
+    formatDateYMDHMS(
+    	long		time )
+    {
+    	return( abs_df.format(new Date(time)));
+    }
+    
+    public static String
+    formatDateYMDHM(
+    	long		time )
+    {
+    	return( ydmhm_df.format(new Date(time)));
+    }
+    
     public static String
     formatETA(long eta,boolean abs )
     {

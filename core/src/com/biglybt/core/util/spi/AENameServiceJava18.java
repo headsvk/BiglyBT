@@ -4,19 +4,15 @@ import java.lang.reflect.*;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Arrays;
+import java.util.List;
 
-import com.biglybt.core.Core;
-import com.biglybt.core.CoreFactory;
 import com.biglybt.core.config.COConfigurationListener;
 import com.biglybt.core.config.COConfigurationManager;
-import com.biglybt.core.config.ConfigKeys;
-import com.biglybt.core.internat.MessageText;
 import com.biglybt.core.networkmanager.admin.NetworkAdmin;
 import com.biglybt.core.util.AENetworkClassifier;
 import com.biglybt.core.util.Constants;
+import com.biglybt.core.util.NetUtils;
 import com.biglybt.core.util.TorrentUtils;
-import com.biglybt.pif.PluginAdapter;
-import com.biglybt.pif.PluginInterface;
 import com.biglybt.plugin.I2PHelpers;
 
 public class 
@@ -115,24 +111,45 @@ AENameServiceJava18
 							throw( new RuntimeException( "Delegate Name Service unavailable" ));
 						}
 	
-						host_name = COConfigurationManager.getStringParameter(
-							ConfigKeys.Connection.SCFG_CONNECTION_TEST_DOMAIN);
+						List<String> domains = NetUtils.getTestDomains();
+
+						if ( domains.isEmpty()){
+							
+							throw( new RuntimeException( "No test domains available" ));
+						}
+						
+						RuntimeException 	last_error	= null;
+						boolean				maybe_ok	= false;
+						
+						for ( String domain: domains ){
 	
-						try{
-							Object result = delegate_method.invoke( delegate, host_name, args[1] );
-	
-						}catch( Throwable e ){
-	
-							if ( e instanceof UnknownHostException ){
-	
-								// guess their DNS might be down - don't treat as complete fail
-	
-								System.err.println( "DNS resolution of " + host_name + " failed, DNS unavailable?" );
-	
-							}else{
-	
-								throw( new RuntimeException( "Delegate lookup failed", e ));
+							try{
+								delegate_method.invoke( delegate, domain, args[1] );
+		
+								last_error = null;
+								
+								break;
+								
+							}catch( Throwable e ){
+		
+								if ( e instanceof UnknownHostException ){
+		
+									// guess their DNS might be down - don't treat as complete fail
+		
+									System.err.println( "DNS resolution of " + domain + " failed, DNS unavailable?" );
+		
+									maybe_ok = true;
+									
+								}else{
+		
+									last_error = new RuntimeException( "Delegate lookup failed", e );
+								}
 							}
+						}
+	
+						if ( last_error != null && !maybe_ok ){
+							
+							throw( last_error );
 						}
 	
 						InetAddress[] result = new InetAddress[]{ InetAddress.getByAddress( new byte[]{ 127, 0, 0, 1 })};
@@ -229,19 +246,24 @@ AENameServiceJava18
 					// get quite a few of these from 3rd party libs :(
 					// new Exception("Bad DNS lookup: " + host_name).printStackTrace();
 
-				}else if ( host_name.endsWith( ".i2p" )){
+				}else{
+					
+					String host_net = AENetworkClassifier.categoriseAddress( host_name );
+					
+					if ( host_net == AENetworkClassifier.AT_I2P ){
 
-					//new Exception( "Prevented DNS leak for " + host_name ).printStackTrace();
-
-					checkI2PInstall( host_name );
-
-					throw( new UnknownHostException( host_name ));
-
-				}else if ( host_name.endsWith( ".onion" )){
-
-					//new Exception( "Prevented DNS leak for " + host_name ).printStackTrace();
-
-					throw( new UnknownHostException( host_name ));
+						//new Exception( "Prevented DNS leak for " + host_name ).printStackTrace();
+	
+						I2PHelpers.checkI2PInstall( host_name );
+						
+						throw( new UnknownHostException( host_name ));
+	
+					}else if ( host_net == AENetworkClassifier.AT_TOR ){
+	
+						//new Exception( "Prevented DNS leak for " + host_name ).printStackTrace();
+	
+						throw( new UnknownHostException( host_name ));
+					}
 				}
 				
 				// System.out.println( "DNS: " + host_name );
@@ -265,70 +287,6 @@ AENameServiceJava18
 			}else{
 			
 				return( delegate_method.invoke( delegate, args ));
-			}
-		}
-	}
-
-	private static boolean i2p_checked = false;
-
-	private static void
-	checkI2PInstall(
-		final String	host_name )
-	{
-		synchronized( AENameServiceJava18.class ){
-
-			if ( i2p_checked ){
-
-				return;
-			}
-
-
-			try{
-				Core core = CoreFactory.getSingleton();
-
-				if ( core != null ){
-
-					i2p_checked = true;
-
-					PluginInterface pi = core.getPluginManager().getDefaultPluginInterface();
-
-					pi.addListener(
-						new PluginAdapter()
-						{
-							@Override
-							public void
-							initializationComplete()
-							{
-								if ( I2PHelpers.isI2PInstalled()){
-
-									return;
-								}
-
-								final boolean[]	install_outcome = { false };
-
-								String enable_i2p_reason =
-									MessageText.getString( "azneti2phelper.install.reason.dns", new String[]{ host_name });
-
-								I2PHelpers.installI2PHelper(
-										enable_i2p_reason,
-										"azneti2phelper.install.dns.resolve",
-										install_outcome,
-										new Runnable()
-										{
-											@Override
-											public void
-											run()
-											{
-												if ( !install_outcome[0] ){
-
-												}
-											}
-										});
-							}
-						});
-				}
-			}catch( Throwable e ){
-
 			}
 		}
 	}

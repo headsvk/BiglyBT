@@ -34,14 +34,15 @@ import com.biglybt.core.config.ParameterListener;
 
 
 public class
-ThreadPool
+ThreadPool<T extends AERunnable>
+	implements ThreadPoolParent<T>
 {
 	private static final boolean	NAME_THREADS = Constants.IS_CVS_VERSION && System.getProperty( "az.thread.pool.naming.enable", "true" ).equals( "true" );
 
 	private static final boolean	LOG_WARNINGS	= false;
 	private static final int		WARN_TIME		= 10000;
 
-	static final List		busy_pools			= new ArrayList();
+	private static final List<ThreadPool<?>>		busy_pools			= new ArrayList<>();
 	private static boolean	busy_pool_timer_set	= false;
 
 	private static boolean	debug_thread_pool;
@@ -63,16 +64,16 @@ ThreadPool
 						try{
 							writer.indent();
 
-							List	pools;
+							List<ThreadPool<?>>	pools;
 
 							synchronized( busy_pools ){
 
-								pools	= new ArrayList( busy_pools );
+								pools	= new ArrayList<>( busy_pools );
 							}
 
 							for (int i=0;i<pools.size();i++){
 
-								((ThreadPool)pools.get(i)).generateEvidence( writer );
+								pools.get(i).generateEvidence( writer );
 							}
 						}finally{
 
@@ -83,11 +84,11 @@ ThreadPool
 		}
 	}
 
-	static final ThreadLocal		tls	=
-		new ThreadLocal()
+	static final ThreadLocal<ThreadPoolTask.Worker>		tls	=
+		new ThreadLocal<ThreadPoolTask.Worker>()
 		{
 			@Override
-			public Object
+			public ThreadPoolTask.Worker
 			initialValue()
 			{
 				return( null );
@@ -97,37 +98,38 @@ ThreadPool
 	protected static void
 	checkAllTimeouts()
 	{
-		List	pools;
+		List<ThreadPool<?>>	pools;
 
 			// copy the busy pools to avoid potential deadlock due to synchronization
 			// nestings
 
 		synchronized( busy_pools ){
 
-			pools	= new ArrayList( busy_pools );
+			pools	= new ArrayList<>( busy_pools );
 		}
 
 		for (int i=0;i<pools.size();i++){
 
-			((ThreadPool)pools.get(i)).checkTimeouts();
+			pools.get(i).checkTimeouts();
 		}
 	}
-
 
 	private final String	name;
 	private int				thread_name_index	= 1;
 
 	private long	execution_limit;
 
-	private final List	busy;
+	private final List<threadPoolWorker>	busy;
 	private final boolean	queue_when_full;
-	private final List<AERunnable>	task_queue	= new ArrayList<>();
+	private final List<T>	task_queue	= new ArrayList<>();
 
 	private final AESemaphore	thread_sem;
 	private int					target_permits;
 	private int					current_permits;
 
 	private int			thread_priority	= Thread.NORM_PRIORITY;
+	private boolean		is_daemon		= true;
+	
 	private boolean		warn_when_full;
 
 	private long		task_total;
@@ -200,6 +202,13 @@ ThreadPool
 	}
 
 	public void
+	setDaemon(
+		boolean	d )
+	{
+		is_daemon = d;
+	}
+	
+	public void
 	setExecutionLimit(
 		long		millis )
 	{
@@ -209,7 +218,24 @@ ThreadPool
 		}
 	}
 
-	public threadPoolWorker run(AERunnable runnable) {
+	public void 
+	runTask(T runnable) 
+	{
+		run(runnable, false, false);
+	}
+	
+	public void 
+	runTask(
+		T 			runnable, 
+		boolean		high_priority, 
+		boolean 	manualRelease)
+	{
+		run(runnable, high_priority, manualRelease);	
+	}
+	
+	public threadPoolWorker 
+	run(T runnable) 
+	{
 		return( run(runnable, false, false));
 	}
 
@@ -220,7 +246,7 @@ ThreadPool
 	 * @param high_priority
 	 *            inserts at front if tasks queueing
 	 */
-	public threadPoolWorker run(AERunnable runnable, boolean high_priority, boolean manualRelease) {
+	public threadPoolWorker run(T runnable, boolean high_priority, boolean manualRelease) {
 
 		if(manualRelease && !(runnable instanceof ThreadPoolTask))
 			throw new IllegalArgumentException("manual release only allowed for ThreadPoolTasks");
@@ -407,33 +433,31 @@ ThreadPool
 		}
 	}
 
-	public AERunnable[]
+	public List<T>
 	getRunningTasks()
 	{
-		List	runnables	= new ArrayList();
+		List<T>	tasks;
 
 		synchronized( this ){
 
-			Iterator	it = busy.iterator();
+			tasks	= new ArrayList<>( busy.size());
+
+			Iterator<threadPoolWorker>	it = busy.iterator();
 
 			while( it.hasNext()){
 
 				threadPoolWorker	worker = (threadPoolWorker)it.next();
 
-				AERunnable	runnable = worker.getRunnable();
+				T	runnable = worker.getRunnable();
 
 				if ( runnable != null ){
 
-					runnables.add( runnable );
+					tasks.add( runnable );
 				}
 			}
 		}
 
-		AERunnable[]	res = new AERunnable[runnables.size()];
-
-		runnables.toArray(res);
-
-		return( res );
+		return( tasks );
 	}
 
 	public int
@@ -581,9 +605,9 @@ ThreadPool
 
 		synchronized( this ){
 
-			long elapsed = SystemTime.getMonotonousTime() - toRelease.worker.run_start_time;
+			long elapsed = SystemTime.getMonotonousTime() - toRelease.worker.getStartTime();
 			if (elapsed > WARN_TIME && LOG_WARNINGS)
-				DebugLight.out(toRelease.worker.getWorkerName() + ": terminated, elapsed = " + elapsed + ", state = " + toRelease.worker.state);
+				DebugLight.out(toRelease.worker.getWorkerName() + ": terminated, elapsed = " + elapsed + ", state = " + toRelease.worker.getState());
 
 			if ( !busy.remove(toRelease.worker)){
 
@@ -619,7 +643,7 @@ ThreadPool
 
 	}
 
-	public void registerThreadAsChild(threadPoolWorker parent)
+	public void registerThreadAsChild(ThreadPoolTask.Worker parent)
 	{
 		if(tls.get() == null || tls.get() == parent)
 			tls.set(parent);
@@ -627,7 +651,7 @@ ThreadPool
 			throw new IllegalStateException("another parent is already set for this thread");
 	}
 
-	public void deregisterThreadAsChild(threadPoolWorker parent)
+	public void deregisterThreadAsChild(ThreadPoolTask.Worker parent)
 	{
 		if(tls.get() == parent)
 			tls.set(null);
@@ -636,22 +660,32 @@ ThreadPool
 	}
 
 
-	class threadPoolWorker extends AEThread2 {
+	class 
+	threadPoolWorker 
+		extends AEThread2
+		implements ThreadPoolTask.Worker
+	{
 		private final String		worker_name;
-		private volatile AERunnable	runnable;
+		private volatile T			runnable;
 		private long				run_start_time;
 		private int					warn_count;
 		private String				state	= "<none>";
 
 		protected threadPoolWorker()
 		{
-			super(NAME_THREADS?(name + " " + (thread_name_index)):name,true);
+			super(NAME_THREADS?(name + " " + (thread_name_index)):name,is_daemon);
 			thread_name_index++;
 			setPriority(thread_priority);
 			worker_name = this.getName();
 			start();
 		}
 
+		protected ThreadPool<T>
+		getOwner()
+		{
+			return( ThreadPool.this );
+		}
+		
 		@Override
 		public void run() {
 			tls.set(threadPoolWorker.this);
@@ -667,7 +701,7 @@ ThreadPool
 						synchronized (ThreadPool.this)
 						{
 							if (task_queue.size() > 0)
-								runnable = (AERunnable) task_queue.remove(0);
+								runnable = task_queue.remove(0);
 							else
 								break;
 						}
@@ -791,6 +825,13 @@ ThreadPool
 			}
 		}
 
+		@Override
+		public long 
+		getStartTime()
+		{
+			return( run_start_time );
+		}
+		
 		public void setState(String _state) {
 			//System.out.println( "state = " + _state );
 			state = _state;
@@ -800,15 +841,19 @@ ThreadPool
 			return (state);
 		}
 
-		protected String getWorkerName() {
+		public String getWorkerName() {
 			return (worker_name);
 		}
-
-		protected ThreadPool getOwner() {
-			return (ThreadPool.this);
+		
+		@Override
+		public void 
+		releaseManual(
+			ThreadPoolTask task)
+		{
+			ThreadPool.this.releaseManual(task);
 		}
 
-		protected AERunnable getRunnable() {
+		protected T getRunnable() {
 			return (runnable);
 		}
 	}

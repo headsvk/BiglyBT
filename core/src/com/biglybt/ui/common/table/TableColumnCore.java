@@ -352,6 +352,8 @@ public interface TableColumnCore
 
 	void reset();
 
+	void reset( boolean width, boolean alignment, boolean fg, boolean bg );
+	
 	String getClipboardText(TableCell cell);
 
 	boolean handlesDataSourceType(Class<?> cla);
@@ -384,6 +386,13 @@ public interface TableColumnCore
 	public void
 	setBackgroundColor(
 		int[]		rgb );
+	
+	public int
+	getPreferredHeaderWidth();
+	
+	public void
+	setPreferredHeaderWidth(
+		int		width );
 	
 	boolean isDirty();
 }

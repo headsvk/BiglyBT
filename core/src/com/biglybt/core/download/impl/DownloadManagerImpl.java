@@ -65,6 +65,8 @@ import com.biglybt.core.util.*;
 import com.biglybt.core.util.DataSourceResolver.DataSourceImporter;
 import com.biglybt.core.util.DataSourceResolver.ExportedDataSource;
 import com.biglybt.core.util.FileUtil.ProgressListener;
+import com.biglybt.core.util.StringInterner.DirKey;
+import com.biglybt.core.util.StringInterner.FileKey;
 import com.biglybt.pif.PluginInterface;
 import com.biglybt.pif.clientid.ClientIDGenerator;
 import com.biglybt.pif.download.Download;
@@ -86,6 +88,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.InetSocketAddress;
 import java.net.URL;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @author Olivier
@@ -140,7 +143,7 @@ DownloadManagerImpl
 	private static final int LDT_DOWNLOADCOMPLETE		= 2;
 	private static final int LDT_COMPLETIONCHANGED 		= 3;
 	private static final int LDT_POSITIONCHANGED 		= 4;
-	private static final int LDT_FILEPRIORITYCHANGED 	= 5;
+	private static final int LDT_FILEPRIORITIESCHANGED 	= 5;
 	private static final int LDT_FILELOCATIONCHANGED 	= 6;
 
 	private static Object 			port_init_lock = new Object();
@@ -175,9 +178,9 @@ DownloadManagerImpl
 
 						listener.completionChanged(dm, ((Boolean)value[1]).booleanValue());
 
-					}else if ( type == LDT_FILEPRIORITYCHANGED ){
+					}else if ( type == LDT_FILEPRIORITIESCHANGED ){
 
-						listener.filePriorityChanged(dm, (DiskManagerFileInfo)value[1]);
+						listener.filePriorityChanged(dm, (List<DiskManagerFileInfo>)value[1]);
 
 					}else if ( type == LDT_POSITIONCHANGED ){
 
@@ -221,12 +224,12 @@ DownloadManagerImpl
 			}
 
 			@Override
-			public void filePriorityChanged(DownloadManager download,
-			                                DiskManagerFileInfo file){
+			public void filePriorityChanged(DownloadManager 			download,
+			                                List<DiskManagerFileInfo>	files ){
 				for ( DownloadManagerListener listener: global_dm_listeners ){
 
 					try{
-						listener.filePriorityChanged(download, file);
+						listener.filePriorityChanged(download, files);
 					}catch( Throwable e ){
 						Debug.out( e );
 					}
@@ -404,10 +407,16 @@ DownloadManagerImpl
 	static final Object TPS_Key = new Object();
 
 	public static volatile String	dnd_subfolder;
+	public static volatile String	dnd_alt_loc;
 
 	static{
 		COConfigurationManager.addAndFireParameterListeners(
-			new String[]{ "Enable Subfolder for DND Files", "Subfolder for DND Files" },
+			new String[]{ 
+				"Enable Subfolder for DND Files", 
+				"Subfolder for DND Files",
+				ConfigKeys.File.BCFG_ENABLE_ALT_LOC_FOR_DND_FILES,
+				ConfigKeys.File.SCFG_ALT_LOC_FOR_DND_FILES
+			},
 			new ParameterListener()
 			{
 				@Override
@@ -415,9 +424,9 @@ DownloadManagerImpl
 				parameterChanged(
 					String parameterName)
 				{
-					boolean enable  = COConfigurationManager.getBooleanParameter( "Enable Subfolder for DND Files" );
+					boolean sf_enable  = COConfigurationManager.getBooleanParameter( "Enable Subfolder for DND Files" );
 
-					if ( enable ){
+					if ( sf_enable ){
 
 						String folder = COConfigurationManager.getStringParameter( "Subfolder for DND Files" ).trim();
 
@@ -437,6 +446,24 @@ DownloadManagerImpl
 					}else{
 
 						dnd_subfolder = null;
+					}
+					boolean al_enable  = COConfigurationManager.getBooleanParameter( ConfigKeys.File.BCFG_ENABLE_ALT_LOC_FOR_DND_FILES );
+
+					if ( al_enable ){
+
+						String folder = COConfigurationManager.getStringParameter( ConfigKeys.File.SCFG_ALT_LOC_FOR_DND_FILES ).trim();
+
+						if ( folder.length() > 0 ){
+
+							dnd_alt_loc = folder;
+
+						}else{
+
+							dnd_alt_loc = null;
+						}
+					}else{
+
+						dnd_alt_loc = null;
 					}
 				}
 			});
@@ -727,7 +754,10 @@ DownloadManagerImpl
     private volatile int		tcp_port_override;
 
     private volatile int		set_file_priority_high_pieces_rem	= 0;
+    private volatile int		set_file_priority_high_percent_rem	= 0;
     
+	private AtomicLong tagMutationCounter = new AtomicLong();
+
 	// Only call this with STATE_QUEUED, STATE_WAITING, or STATE_STOPPED unless you know what you are doing
 
     private volatile boolean	removing;
@@ -814,8 +844,14 @@ DownloadManagerImpl
 								int	index 	= entry.getKey();
 								File target = entry.getValue();
 	
-								dms.setFileLink( index, files[index].getFile( false ), target );
-	
+								if ( index >= 0 && index < files.length ){
+								
+									dms.setFileLink( index, files[index].getFile( false ), target );
+									
+								}else{
+									
+									Debug.out( "Invalid file linkage map, index=" + index + ", target=" + target );
+								}
 							}
 						}finally{
 	
@@ -1015,6 +1051,20 @@ DownloadManagerImpl
 	}
 
 	@Override
+	public long 
+	getTagMutationCount()
+	{
+		return( tagMutationCounter.get());
+	}
+	
+	@Override
+	public void 
+	updateTagMutationCount()
+	{
+		tagMutationCounter.incrementAndGet();
+	}
+	
+	@Override
 	public String
 	getTaggableID()
 	{
@@ -1051,7 +1101,15 @@ DownloadManagerImpl
 			});
 	}
 	
-
+ 	private static final ThreadLocal<Boolean>	links_changing =
+ 			new ThreadLocal<Boolean>()
+ 			{
+ 				@Override
+			  protected Boolean initialValue(){
+ 					return Boolean.FALSE;
+ 				}
+ 			};
+ 			
 	private void
 	readTorrent(
 		String		torrent_save_dir,
@@ -1092,15 +1150,6 @@ DownloadManagerImpl
 				 DownloadManagerStateAttributeListener attr_listener =
 					 new DownloadManagerStateAttributeListener()
 				 	 {
-					 	private final ThreadLocal<Boolean>	links_changing =
-					 			new ThreadLocal<Boolean>()
-					 			{
-					 				@Override
-								  protected Boolean initialValue(){
-					 					return Boolean.FALSE;
-					 				}
-					 			};
-
 					 	@Override
 					 	public void
 					 	attributeEventOccurred(
@@ -1119,7 +1168,7 @@ DownloadManagerImpl
 
 					 			try{
 
-					 				setFileLinks();
+					 				fileLinksUpdated();
 
 					 			}finally{
 
@@ -1137,7 +1186,8 @@ DownloadManagerImpl
 
 					 				tc.resetTrackerUrl( false );
 					 			}
-							}else if ( attribute_name.equals( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PIECE )){
+							}else if (	attribute_name.equals( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PIECE ) ||
+										attribute_name.equals( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT )){
 								
 								readFilePriorityConfig( false, false );
 							}
@@ -1148,13 +1198,12 @@ DownloadManagerImpl
 				 download_manager_state.addListener(attr_listener, DownloadManagerState.AT_PARAMETERS, DownloadManagerStateAttributeListener.WRITTEN);
 				 download_manager_state.addListener(attr_listener, DownloadManagerState.AT_NETWORKS, DownloadManagerStateAttributeListener.WRITTEN);
 				 download_manager_state.addListener(attr_listener, DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PIECE, DownloadManagerStateAttributeListener.WRITTEN);
+				 download_manager_state.addListener(attr_listener, DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT, DownloadManagerStateAttributeListener.WRITTEN);
 
 				 torrent	= download_manager_state.getTorrent();
 
 				 all_trackers.registerTorrent( torrent );
 				 
-				 setFileLinks();
-
 				 	// We can't have the identity of this download changing as this will screw up
 				 	// anyone who tries to maintain a unique set of downloads (e.g. the GlobalManager)
 				 	//
@@ -1207,7 +1256,7 @@ DownloadManagerImpl
 				 		// make sure we're working off a canonical save dir if possible
 
 				 	try{
-				 		if ( save_dir_file.exists()){
+				 		if ( FileUtil.exists( save_dir_file )){
 
 				 			save_dir_file = FileUtil.getCanonicalFileSafe( save_dir_file );
 				 		}
@@ -1222,7 +1271,7 @@ DownloadManagerImpl
 				 			// dir and use the torrent display name as the target. Otherwise we
 				 			// use the file name
 
-				 		if ( save_dir_file.exists()){
+				 		if ( FileUtil.exists( save_dir_file )){
 
 				 			if ( save_dir_file.isDirectory()){
 
@@ -1256,7 +1305,7 @@ DownloadManagerImpl
 				 			// has been selected. If ths is the case the select X as the dir and Y
 				 			// as the file name
 
-				 		if ( save_dir_file.exists()){
+				 		if ( FileUtil.exists( save_dir_file )){
 
 				 			if ( !save_dir_file.isDirectory()){
 
@@ -1310,7 +1359,7 @@ DownloadManagerImpl
 							 
 							 if ( res == null ){
 								 
-								 res = parent.exists();
+								 res = FileUtil.exists( parent );
 								 
 								 save_dir_check_cache.put( key, res );
 								 								 
@@ -1368,6 +1417,16 @@ DownloadManagerImpl
 				if ( metadata_dl ){
 
 					download_manager_state.setFlag( DownloadManagerState.FLAG_METADATA_DOWNLOAD, true );
+					
+						// metadata downloads don't come through with "new_torrent" set but we need to set an accurate
+						// added time as used for ordering. Might already be set if recovered from state cache
+					
+					long	add_time = download_manager_state.getLongParameter( DownloadManagerState.PARAM_DOWNLOAD_ADDED_TIME );
+
+					if ( add_time <= 0 ){
+					
+						download_manager_state.setLongParameter( DownloadManagerState.PARAM_DOWNLOAD_ADDED_TIME, SystemTime.getCurrentTimeUnique());
+					}
 				}
 
 				 	// if this is a newly introduced torrent trash the tracker cache. We do this to
@@ -1376,7 +1435,7 @@ DownloadManagerImpl
 
 				 if ( new_torrent ){
 
-					download_manager_state.setLongParameter( DownloadManagerState.PARAM_DOWNLOAD_ADDED_TIME, SystemTime.getCurrentTime());
+					download_manager_state.setLongParameter( DownloadManagerState.PARAM_DOWNLOAD_ADDED_TIME, SystemTime.getCurrentTimeUnique());
 
 					Map peer_cache = TorrentUtils.getPeerCache( torrent );
 
@@ -1413,7 +1472,7 @@ DownloadManagerImpl
 
 				 		// set up the dnd-subfolder status on addition
 
-				 	if ( persistent && !for_seeding && !torrent.isSimpleTorrent()){
+				 	if ( persistent && !torrent.isSimpleTorrent()){
 
 				 		String dnd_sf = dnd_subfolder;
 
@@ -1439,6 +1498,21 @@ DownloadManagerImpl
 								}
             				}
             			}
+				 		
+				 		String dnd_al = dnd_alt_loc;
+
+				 		if ( dnd_al != null ){
+
+				 			if ( torrent.getFiles().length <= DownloadManagerStateFactory.MAX_FILES_FOR_INCOMPLETE_AND_DND_LINKAGE ){
+
+				 				if ( download_manager_state.getAttribute( DownloadManagerState.AT_DND_ALT_LOC ) == null ){
+
+				 					dnd_al = dnd_al + File.separator + ByteFormatter.encodeString(hash) + File.separator + "dnd";
+				 					
+				 					download_manager_state.setAttribute( DownloadManagerState.AT_DND_ALT_LOC, dnd_al );
+				 				}
+            				}
+            			}
             		}
 				 }else{
 
@@ -1449,14 +1523,14 @@ DownloadManagerImpl
 						 // grab an initial value from torrent file - migration only
 
 						 try{
-							 add_time = FileUtil.newFile( torrentFileName ).lastModified();
+							 add_time = FileUtil.getFileCreationTime( FileUtil.newFile( torrentFileName ));
 
 						 }catch( Throwable e ){
 						 }
 
 						 if ( add_time == 0 ){
 
-							 add_time = SystemTime.getCurrentTime();
+							 add_time = SystemTime.getCurrentTimeUnique();
 						 }
 
 						 download_manager_state.setLongParameter( DownloadManagerState.PARAM_DOWNLOAD_ADDED_TIME, add_time );
@@ -1693,14 +1767,32 @@ DownloadManagerImpl
 			sfp = COConfigurationManager.getIntParameter( ConfigKeys.Transfer.ICFG_SET_FILE_PRIORITY_REM_PIECE );
 		}
 		
+		int sfpct		= getDownloadState().getIntAttribute( DownloadManagerState.AT_SET_FILE_PRIORITY_REM_PERCENT );
+		
+		if ( sfpct == 0 ){
+			
+			sfpct = COConfigurationManager.getIntParameter( ConfigKeys.Transfer.ICFG_SET_FILE_PRIORITY_REM_PERCENT );
+		}
+		
+		boolean changed = false;
+		
 		if ( sfp != set_file_priority_high_pieces_rem ){
 		
 			set_file_priority_high_pieces_rem = sfp;
+		
+			changed = true;
+		}
+		
+		if ( sfpct != set_file_priority_high_percent_rem ){
 			
-			if ( !init ){
+			set_file_priority_high_percent_rem = sfpct;
+		
+			changed = true;
+		}
+		
+		if ( changed && !init ){
 				
-				checkFilePriorities( global_change );
-			}
+			checkFilePriorities( global_change );
 		}
 	}
 	
@@ -1826,6 +1918,12 @@ DownloadManagerImpl
 		}
 	}
 
+	protected void
+	rateLimitChanged()
+	{
+		controller.rateLimitChanged();
+	}
+	
 	@Override
 	public int
 	getEffectiveUploadRateLimitBytesPerSecond()
@@ -1855,7 +1953,7 @@ DownloadManagerImpl
 
 					GlobalManagerStats gm_stats = globalManager.getStats();
 
-					int	actual = gm_stats.getDataSendRateNoLAN() + gm_stats.getProtocolSendRateNoLAN();
+					long	actual = gm_stats.getDataSendRateNoLAN() + gm_stats.getProtocolSendRateNoLAN();
 
 					int	move_by = ( local_max_bps - max_upload_when_busy_bps ) / 10;
 
@@ -1930,13 +2028,11 @@ DownloadManagerImpl
 	}
 
 	protected void
-	setFileLinks()
+	fileLinksUpdated()
 	{
 			// invalidate the cache info in case its now wrong
 
 		cached_save_location	= null;
-
-		DiskManagerFactory.setFileLinks( this, download_manager_state.getFileLinks());
 
 		controller.fileInfoChanged();
 	}
@@ -1949,7 +2045,8 @@ DownloadManagerImpl
 
 	private void
 	updateFileLinks(
-		File old_save_path, File new_save_path)
+		File old_save_path, 
+		File new_save_path)
 	{
 		old_save_path = FileUtil.getCanonicalFileSafe( old_save_path );
 		
@@ -1961,34 +2058,49 @@ DownloadManagerImpl
 
 		Iterator<LinkFileMap.Entry> it = links.entryIterator();
 
-		List<Integer>	from_indexes 	= new ArrayList<>();
-		List<File>		from_links 		= new ArrayList<>();
-		List<File>		to_links		= new ArrayList<>();
-
+		List<Integer>	from_indexes 				= new ArrayList<>();
+		List<File>		from_links_may_have_nulls 	= new ArrayList<>();
+		List<File>		to_links					= new ArrayList<>();
+		
 		while(it.hasNext()){
 
 			LinkFileMap.Entry entry = it.next();
 
 			try{
 
-				File	to			= entry.getToFile();
+				StringInterner.FileKey	to_fk	= entry.getToFile();
 
-				if ( to == null ){
+				if ( to_fk == null ){
 
 						// represents a deleted link, nothing to update
 
 					continue;
 				}
 
-				to = FileUtil.getCanonicalFileSafe( to );
+				File to = FileUtil.getCanonicalFileSafe( to_fk.getFile());
 
 				int		file_index 	= entry.getIndex();
-				File	from 		= entry.getFromFile();
+				
+					// preparation for future removal of the "from-file"
+				
+				File from_maybe_null;
+				
+				StringInterner.FileKey	from_fk_maybe_null 		= entry.getFromFileMaybeNull();
 
-				from = FileUtil.getCanonicalFileSafe( from );
+				if ( from_fk_maybe_null == null ){
+					
+					from_maybe_null = null;
+					
+				}else{
+					
+					from_maybe_null = FileUtil.getCanonicalFileSafe( from_fk_maybe_null.getFile());
+				}
 
-				updateFileLink( file_index, old_save_path, new_save_path, from, to, 
-					from_indexes, from_links, to_links );
+				updateFileLink( 
+					file_index, 
+					old_save_path, new_save_path, 
+					from_maybe_null, to, 
+					from_indexes, from_links_may_have_nulls, to_links );
 
 			}catch( Exception e ){
 
@@ -1996,9 +2108,9 @@ DownloadManagerImpl
 			}
 		}
 
-		if ( from_links.size() > 0 ){
+		if ( from_links_may_have_nulls.size() > 0 ){
 
-			download_manager_state.setFileLinks( from_indexes, from_links, to_links );
+			download_manager_state.setFileLinks( from_indexes, from_links_may_have_nulls, to_links );
 		}
 	}
 
@@ -2015,7 +2127,7 @@ DownloadManagerImpl
 		int				file_index,
 		File 			old_path,
 		File 			new_path,
-		File 			from_loc,
+		File 			from_loc_maybe_null,
 		File 			to_loc,
 		List<Integer>	from_indexes,
 		List<File> 		from_links,
@@ -2025,9 +2137,9 @@ DownloadManagerImpl
 
 		if ( torrent.isSimpleTorrent()){
 
-			if (!FileUtil.areFilePathsIdentical(old_path, from_loc)) {
+			if (from_loc_maybe_null != null && !FileUtil.areFilePathsIdentical(old_path, from_loc_maybe_null)) {
 
-				throw new RuntimeException("assert failure: old_path=" + old_path + ", from_loc=" + from_loc);
+				throw new RuntimeException("assert failure: old_path=" + old_path + ", from_loc=" + from_loc_maybe_null);
 			}
 
 			//System.out.println( "   adding " + old_path + " -> null" );
@@ -2063,13 +2175,10 @@ DownloadManagerImpl
 
 		}else{
 
-			File from_loc_to_use = FileUtil.translateMoveFilePath( old_path, 
-				new_path, from_loc );
-
-			if ( from_loc_to_use == null ){
-
-				return;
-			}
+				// Android: File-based translateMoveFilePath (keeps content:// AndroidFile)
+			File from_loc_to_use_maybe_null =
+				from_loc_maybe_null==null?null:FileUtil.translateMoveFilePath( old_path,
+						new_path, from_loc_maybe_null );
 
 			File to_loc_to_use = FileUtil.translateMoveFilePath( old_path, 
 				new_path, to_loc );
@@ -2077,13 +2186,13 @@ DownloadManagerImpl
 				// delete old
 
 			from_indexes.add( file_index );
-			from_links.add( from_loc );
+			from_links.add( from_loc_maybe_null );
 			to_links.add( null );
 
 				// add new
 
 			from_indexes.add( file_index );
-			from_links.add( from_loc_to_use);
+			from_links.add( from_loc_to_use_maybe_null );
 			to_links.add( to_loc_to_use == null ? to_loc : to_loc_to_use);
 		}
 	}
@@ -2091,9 +2200,10 @@ DownloadManagerImpl
 	@Override
 	public boolean
 	filesExist(
-		boolean expected_to_be_allocated )
+		boolean		expected_to_be_allocated,
+		boolean		test_only )
 	{
-		return( controller.filesExist( expected_to_be_allocated ));
+		return( controller.filesExist( expected_to_be_allocated, test_only ));
 	}
 
 
@@ -2360,7 +2470,7 @@ DownloadManagerImpl
 		// If a torrent that is assumed complete, verify that it actually has the
 		// files, before we create the diskManager, which will try to allocate
 		// disk space.
-		if (assumedComplete && !filesExist( true )) {
+		if (assumedComplete && !filesExist( true, false )) {
 			// filesExist() has set state to error for us
 
 			// If the user wants to re-download the missing files, they must
@@ -2641,7 +2751,7 @@ DownloadManagerImpl
 						}
 						
 						@Override
-						public int 
+						public long 
 						getUploadSpeedKBSec(boolean estimate)
 						{
 							return( 0 );
@@ -2948,6 +3058,26 @@ DownloadManagerImpl
 	}
 
 	@Override
+	public void setStartReason(String reason) {
+		setUserData( UD_KEY_START_REASON, reason );
+	}
+
+	@Override
+	public String getStartReason() {
+		return((String)getUserData( UD_KEY_START_REASON ));
+	}
+	
+	@Override
+	public void setQueueReason(String reason) {
+		setUserData( UD_KEY_QUEUE_REASON, reason );
+	}
+
+	@Override
+	public String getQueueReason() {
+		return((String)getUserData( UD_KEY_QUEUE_REASON ));
+	}
+	
+	@Override
 	public void setStopReason(String reason) {
 		setUserData( UD_KEY_STOP_REASON, reason );
 	}
@@ -3010,7 +3140,12 @@ DownloadManagerImpl
 			
 		} finally {
 
-			download_manager_state.setActive(false);
+			if ( state_after_stopping != STATE_CLOSED ){
+			
+					// closing down, don't bother with this as it can cause the state to be written again
+				
+				download_manager_state.setActive(false);
+			}
 		}
 	}
 
@@ -3544,6 +3679,7 @@ DownloadManagerImpl
 
  	private File	cached_save_location;
 	private File	cached_save_location_result;
+	private FileKey	cached_save_location_fk_result;
 
   	@Override
 	public File
@@ -3559,14 +3695,17 @@ DownloadManagerImpl
   		}
 
  		File	res;
-
+ 		boolean	simple;
+ 		
  		if ( torrent == null || torrent.isSimpleTorrent()){
 
- 			res = download_manager_state.getFileLink( 0, save_location );
-
+ 			res		= download_manager_state.getFileLink( 0 );
+ 			simple	= true;
+ 			
  		}else{
 
- 			res = save_location;
+ 			res		= save_location;
+ 			simple	= false;
  		}
 
  		if ( res == null || res.equals(save_location) ){
@@ -3577,14 +3716,27 @@ DownloadManagerImpl
  			res = FileUtil.getCanonicalFileSafe( res );
  		}
 
- 		cached_save_location		= save_location;
- 		cached_save_location_result	= res;
+ 		cached_save_location			= save_location;
+ 		cached_save_location_result		= res;
+ 		cached_save_location_fk_result	= simple?new FileKey( cached_save_location_result ):new DirKey( cached_save_location_result );;
 
  		return( res );
  	}
 
+	@Override
+	public FileKey
+	getSaveLocationFileKey()
+	{
+		if ( torrent_save_location != cached_save_location  ){
+
+			getSaveLocation();
+		}
+		
+  		return( cached_save_location_fk_result );
+	}
+	
   	@Override
-	  public File
+	public File
   	getAbsoluteSaveLocation()
   	{
   		return( torrent_save_location );
@@ -4164,15 +4316,16 @@ DownloadManagerImpl
 			// on global change to zero we reset file priorities as user seems to want to disable the default and manually clearing priorities across
 			// all downloads is a pain
 		
-		int sfp_pieces = set_file_priority_high_pieces_rem;
+		int sfp_pieces	= set_file_priority_high_pieces_rem;
+		int sfp_percent	= set_file_priority_high_percent_rem;
 		
-		if ( global_change || sfp_pieces > 0 ){
+		if ( global_change || sfp_pieces > 0 || sfp_percent > 0 ){
 			
 			DiskManager	dm = getDiskManager();
 			
 			if ( dm != null ){
 
-				long sfp_bytes = dm.getPieceLength() * sfp_pieces;
+				long sfp_pieces_bytes = dm.getPieceLength() * sfp_pieces;
 				
 				DiskManagerFileInfoSet set = getDiskManagerFileInfoSet();
 				
@@ -4182,10 +4335,17 @@ DownloadManagerImpl
 						
 				for ( DiskManagerFileInfo file: files ){
 					
-					long	rem = file.getLength() - file.getDownloaded();
+					long file_length = file.getLength();
+					
+					long sfp_percent_bytes = (file_length*sfp_percent)/100;
+
+					long	rem = file_length - file.getDownloaded();
 		    		
-		    		int expected = sfp_bytes==0?0:( rem <= sfp_bytes?1:0);
-		    					    				
+		    		int pieces_expected		= sfp_pieces_bytes==0?0:( rem <= sfp_pieces_bytes?1:0);
+		    		int percent_expected	= sfp_percent_bytes==0?0:( rem <= sfp_percent_bytes?1:0);  
+		    		
+		    		int expected = Math.max( pieces_expected, percent_expected );
+		    		
 		    		int existing = file.getPriority();
 		    		
 		    		if ( expected != existing && ( existing == 0 || existing == 1 )){
@@ -4271,7 +4431,7 @@ DownloadManagerImpl
 
 	protected void 
 	informPrioritiesChange(
-		List	files )
+		List<DiskManagerFileInfo>	files )
 	{
 		calcFilePriorityStats();
 		
@@ -4280,8 +4440,7 @@ DownloadManagerImpl
 		try{
 			listeners_mon.enter();
 
-			for(int i=0;i<files.size();i++)
-				listeners.dispatch( LDT_FILEPRIORITYCHANGED, new Object[]{ this, (DiskManagerFileInfo)files.get(i) });
+			listeners.dispatch( LDT_FILEPRIORITIESCHANGED, new Object[]{ this, files });
 
 		}finally{
 
@@ -4332,15 +4491,16 @@ DownloadManagerImpl
 	informPieceDoneChanged(
 		DiskManagerPiece	piece )
 	{
-		int sfp_pieces = set_file_priority_high_pieces_rem;
+		int sfp_pieces	= set_file_priority_high_pieces_rem;
+		int sfp_percent	= set_file_priority_high_percent_rem;
 		
-		if ( sfp_pieces > 0 ){
+		if ( sfp_pieces > 0 || sfp_percent > 0 ){
 			
 			DiskManager	dm = getDiskManager();
 			
 			if ( dm != null ){
 					
-				long sfp_bytes = dm.getPieceLength() * sfp_pieces;	// easier to work with bytes and close enough
+				long sfp_pieces_bytes = dm.getPieceLength() * sfp_pieces;	// easier to work with bytes and close enough
 
 				DMPieceList list = piece.getPieceList();
 				
@@ -4350,9 +4510,14 @@ DownloadManagerImpl
 	
 					DiskManagerFileInfo file = entry.getFile();
 					
-					long	rem = file.getLength() - file.getDownloaded();
+					long file_length = file.getLength();
+					
+					long sfp_percent_bytes = (file_length*sfp_percent)/100;
+					
+					long	rem = file_length - file.getDownloaded();
 
-		    		if ( rem <= sfp_bytes ){
+		    		if (	(sfp_pieces_bytes > 0 && rem <= sfp_pieces_bytes ) ||
+		    				(sfp_percent_bytes > 0 && rem <= sfp_percent_bytes )){
     						    			
 		    			file.setPriority( 1 );
 		    		}
@@ -5120,12 +5285,15 @@ DownloadManagerImpl
 		DownloadManagerState state = getDownloadState();
 
 		DiskManagerFactory.deleteDataFiles(
+			this,
 			torrent,
 			torrent_save_location.getParent(),
 			torrent_save_location.getName(),
 			( 	state.getFlag( DownloadManagerState.FLAG_LOW_NOISE ) ||
 				state.getFlag( DownloadManagerState.FLAG_FORCE_DIRECT_DELETE )));
 
+		deleteDNDAltLoc();
+		
 		// Attempted fix for bug 1572356 - apparently sometimes when we perform removal of a download's data files,
 		// it still somehow gets processed by the move-on-removal rules. I'm making the assumption that this method
 		// is only called when a download is about to be removed.
@@ -5136,18 +5304,23 @@ DownloadManagerImpl
 	protected void
 	deletePartialDataFiles()
 	{
-		DiskManagerFileInfo[] files = getDiskManagerFileInfoSet().getFiles();
-
+		DiskManagerFileInfoSet fs = getDiskManagerFileInfoSet();
+		
+		DiskManagerFileInfo[]	files			= fs.getFiles();
+		int[]					storage_types	= fs.getStorageTypes();
+		
 		String abs_root = torrent_save_location.getAbsolutePath();
 
-		for ( DiskManagerFileInfo file: files ){
+		for ( int i=0; i<files.length;i++ ){
+			
+			DiskManagerFileInfo file = files[i];
 
 			if ( !file.isSkipped()){
 
 				continue;
 			}
 			
-			int	storage_type = file.getStorageType() ;
+			int	storage_type = storage_types[i];
 
 			boolean compact = storage_type == DiskManagerFileInfo.ST_COMPACT || storage_type == DiskManagerFileInfo.ST_REORDER_COMPACT;
 
@@ -5165,7 +5338,7 @@ DownloadManagerImpl
 
 				File f = file.getFile( true );
 
-				if ( f.exists()){
+				if ( FileUtil.exists( f )){
 
 					if ( f.delete()){
 
@@ -5204,8 +5377,40 @@ DownloadManagerImpl
 				}
 			}
 		}
+		
+		deleteDNDAltLoc();
 	}
 
+	private void
+	deleteDNDAltLoc()
+	{
+		String dnd_al = getDownloadState().getAttribute( DownloadManagerState.AT_DND_ALT_LOC );	
+		
+		if ( dnd_al != null ){
+			
+			File dnd_file = new File( dnd_al );	// loc/hash/dnd
+			
+				// sanity check as we are deleting stuff
+			
+			if ( dnd_file.getName().equals( "dnd" )){
+				
+				File hash_file = dnd_file.getParentFile();
+			
+				if ( hash_file.getName().length() == 40 ){
+					
+					FileUtil.recursiveDelete( dnd_file );
+					
+					File[] rem = hash_file.listFiles();
+					
+					if ( rem != null && rem.length == 0 ){
+						
+						hash_file.delete();
+					}
+				}		
+			}
+		}
+	}
+	
 	protected void
 	deleteTorrentFile()
 	{
@@ -5275,6 +5480,8 @@ DownloadManagerImpl
 
 					}else{
 
+						//Debug.out( "set: " + key );
+						
 						data_ref = new LightHashMap<>(data_ref);
 
 						data_ref.remove( key );
@@ -5285,16 +5492,47 @@ DownloadManagerImpl
 				}
 			}else{
 
+				boolean already_present = false;
+				
 				if ( data_ref == null ){
 
 					data_ref = new LightHashMap<>();
 
 				}else{
 
-					data_ref = new LightHashMap<>(data_ref);
+					Object existing = data_ref.get( key );
+					
+					if ( existing != null ){
+						
+						if ( existing == value ){
+							
+							already_present = true;
+							
+						}else{
+							
+							if ( existing instanceof String && value instanceof String ){
+								
+								already_present = existing.equals(value);
+							}
+						}
+					}
+					
+					if ( !already_present ){
+					
+						//Debug.out( "set: " + key );
+						
+						data_ref = new LightHashMap<>(data_ref);
+						
+					}else{
+					
+						// Debug.out( "Value already present: " + value );
+					}
 				}
 
-				data_ref.put( key, value );
+				if ( !already_present ){
+				
+					data_ref.put( key, value );
+				}
 			}
 
 			data = data_ref;
@@ -5656,7 +5894,7 @@ DownloadManagerImpl
 
 	  if ( dm == null || dm.getFiles() == null){
 
-		  if ( !old_file.exists()){
+		  if ( !FileUtil.exists( old_file )){
 
 			  // files not created yet
 
@@ -5898,128 +6136,153 @@ DownloadManagerImpl
   }
 
   @Override
-	public void
-	copyDataFiles(
-		File									dest_parent_dir,
-		CoreOperationTask.ProgressCallback		cb )
+  public void
+  copyDataFiles(
+		  File									dest_parent_dir,
+		  List<DiskManagerFileInfo>				_selected_files,
+		  CoreOperationTask.ProgressCallback	cb )
 
-		throws DownloadManagerException
-	{
-		if ( dest_parent_dir.exists()){
+				  throws DownloadManagerException
+  {
+	  if ( FileUtil.exists( dest_parent_dir )){
 
-			if ( !dest_parent_dir.isDirectory()){
+		  if ( !dest_parent_dir.isDirectory()){
 
-				throw( new DownloadManagerException( "'" + dest_parent_dir + "' is not a directory" ));
-			}
-		}else{
+			  throw( new DownloadManagerException( "'" + dest_parent_dir + "' is not a directory" ));
+		  }
+	  }else{
 
-			if ( !dest_parent_dir.mkdirs()){
+		  if ( !dest_parent_dir.mkdirs()){
 
-				throw( new DownloadManagerException( "failed to create '" + dest_parent_dir + "'" ));
-			}
-		}
+			  throw( new DownloadManagerException( "failed to create '" + dest_parent_dir + "'" ));
+		  }
+	  }
 
-	  DiskManagerFileInfo[] files = controller.getDiskManagerFileInfoSet().getFiles();
+	  DiskManagerFileInfo[] all_files = controller.getDiskManagerFileInfoSet().getFiles();
+
+	  Set<DiskManagerFileInfo>	selected_files = new IdentityHashSet<>();
+
+	  if ( _selected_files == null ){
+		  
+		  _selected_files = Arrays.asList( all_files );
+	  }
+
+	  for ( DiskManagerFileInfo file: _selected_files ){
+		  
+		  if ( !file.isSkipped() && file.getDownloaded() == file.getLength()){
+			  
+			  if ( file.getDownloadManager() == this ){
+			  
+				  	// have to resolve the file as the one passed in could be a delegate and if it is
+				  	// the contains test will fail...
+				  
+				  selected_files.add( all_files[ file.getIndex()] );
+			  }
+		  }
+	  }
 
 	  FileUtil.ProgressListener pl = null;
-			  
-	  if ( cb != null ){
-		  
-		  long	_total_size = 0;
-		  
-		  for ( DiskManagerFileInfo file: files ){
 
-			  if ( !file.isSkipped() && file.getDownloaded() == file.getLength()){
+	  if ( cb != null ){
+
+		  long	_total_size = 0;
+
+		  for ( DiskManagerFileInfo file: all_files ){
+
+			  if ( selected_files.contains( file )){
 				  
 				  _total_size += file.getLength();
 			  }
 		  }
-		  
+
 		  long total_size = _total_size;
-		  
+
 		  cb.setSize( total_size );
-		  
+
 		  pl = 
-			new FileUtil.ProgressListener()
-		  	{
-			  	long	total_done 	= 0;
-			  	
-				public void
-				setTotalSize(
-					long	size )
-				{
-					// not used
-				}
-				
-				@Override
-				public void 
-				setCurrentFile(
-					File file )
-				{
-					cb.setSubTaskName( file.getName());
-				}
-				
-				public void
-				bytesDone(
-					long	num )
-				{
-					if ( total_size > 0 ){
-						
-						total_done += num;
-						
-						long prog = (total_done*1000)/total_size;
-						
-						cb.setProgress((int)prog);
-					}
-				}
-				
-				@Override
-				public int 
-				getState()
-				{
-					switch( cb.getTaskState()){
-					
-						case ProgressCallback.ST_PAUSE:{
-							return( ProgressListener.ST_PAUSED );
-						}
-						case ProgressCallback.ST_CANCEL:{
-							return( ProgressListener.ST_CANCELLED );
-						}
-						default:{
-							return( ProgressListener.ST_NORMAL );
-						}
-					}
-				}
-				
-				public void
-				complete()
-				{
-					cb.setProgress( 1000 );
-				}
-		  	};
+				  new FileUtil.ProgressListener()
+		  {
+			  long	total_done 	= 0;
+
+			  public void
+			  setTotalSize(
+					  long	size )
+			  {
+				  // not used
+			  }
+
+			  @Override
+			  public void 
+			  setCurrentFile(
+					  File file )
+			  {
+				  cb.setSubTaskName( file.getName());
+			  }
+
+			  public void
+			  bytesDone(
+					  long	num )
+			  {
+				  if ( total_size > 0 ){
+
+					  total_done += num;
+
+					  long prog = (total_done*1000)/total_size;
+
+					  cb.setProgress((int)prog);
+				  }
+			  }
+
+			  @Override
+			  public int 
+			  getState()
+			  {
+				  switch( cb.getTaskState()){
+
+				  case ProgressCallback.ST_PAUSE:{
+					  return( ProgressListener.ST_PAUSED );
+				  }
+				  case ProgressCallback.ST_CANCEL:{
+					  return( ProgressListener.ST_CANCELLED );
+				  }
+				  default:{
+					  return( ProgressListener.ST_NORMAL );
+				  }
+				  }
+			  }
+
+			  public void
+			  complete()
+			  {
+				  cb.setProgress( 1000 );
+			  }
+		  };
 	  }
-	  
-	  
+
+
 	  if ( torrent.isSimpleTorrent()){
 
-		  File file_from = files[0].getFile( true );
-
-		  try{
-			  File file_to = FileUtil.newFile( dest_parent_dir, file_from.getName());
-
-			  if ( file_to.exists()){
-
-				  if ( file_to.length() != file_from.length()){
-
-					  throw( new Exception( "target file '" + file_to + " already exists" ));
+		  if ( !selected_files.isEmpty()){
+			  
+			  File file_from = all_files[0].getFile( true );
+	
+			  try{
+				  File file_to = FileUtil.newFile( dest_parent_dir, file_from.getName());
+	
+				  if ( FileUtil.exists( file_to )){
+	
+					  if ( file_to.length() != file_from.length()){
+	
+						  throw( new Exception( "target file '" + file_to + " already exists" ));
+					  }
+				  }else{
+	
+					  FileUtil.copyFileWithException( file_from, file_to, pl );
 				  }
-			  }else{
-
-				  FileUtil.copyFileWithException( file_from, file_to, pl );
+			  }catch( Throwable e ){
+	
+				  throw( new DownloadManagerException( "copy of '" + file_from + "' failed", e ));
 			  }
-		  }catch( Throwable e ){
-
-			  throw( new DownloadManagerException( "copy of '" + file_from + "' failed", e ));
 		  }
 	  }else{
 
@@ -6033,11 +6296,16 @@ DownloadManagerImpl
 				  dest_parent_dir.mkdirs();
 			  }
 
-			  for ( DiskManagerFileInfo file: files ){
+			  for ( DiskManagerFileInfo file: all_files ){
 
-				  if ( !file.isSkipped() && file.getDownloaded() == file.getLength()){
+				  if ( selected_files.contains( file )){
 
 					  File file_from = file.getFile( true );
+
+					  if ( !FileUtil.exists( file_from ) && file.getTorrentFile().isPadFile()){
+
+						  continue;
+					  }
 
 					  try{
 						  String relativePath = FileUtil.getRelativePath(sl_file, file_from);
@@ -6046,7 +6314,7 @@ DownloadManagerImpl
 
 							  File file_to = FileUtil.newFile( dest_parent_dir, relativePath);
 
-							  if ( file_to.exists()){
+							  if ( FileUtil.exists( file_to )){
 
 								  if ( file_to.length() != file_from.length()){
 
@@ -6056,7 +6324,7 @@ DownloadManagerImpl
 
 								  File parent = file_to.getParentFile();
 
-								  if ( !parent.exists()){
+								  if ( !FileUtil.exists( parent )){
 
 									  if ( !parent.mkdirs()){
 
@@ -6088,7 +6356,7 @@ DownloadManagerImpl
 
 	  File target = FileUtil.newFile( parent_dir, file.getName());
 	  
-	  if ( !file.exists()){
+	  if ( !FileUtil.exists( file )){
 		  
 		  		// try to recover using internal torrent
 		  
@@ -6127,7 +6395,10 @@ DownloadManagerImpl
   }
   
   public void
-  exportDownload( File parent_dir ) throws DownloadManagerException
+  exportDownload(
+	File parent_dir )
+  
+	throws DownloadManagerException
   {
 	  if ( !canExportDownload()){
 		  
@@ -6174,12 +6445,12 @@ DownloadManagerImpl
 					  }
 
 					  @Override
-					  public void
-					  run(
+					  public boolean
+					  runOperation(
 						  CoreOperation operation)
 					  {
 						  try{
-							  copyDataFiles( parent_dir, cb );
+							  copyDataFiles( parent_dir, null, cb );
 
 							  copyTorrentFile( parent_dir );
 
@@ -6187,6 +6458,92 @@ DownloadManagerImpl
 
 							  throw( new RuntimeException( e ));
 						  }
+						  
+						  return( true );
+					  }
+
+					  @Override
+					  public ProgressCallback 
+					  getProgressCallback()
+					  {
+						  return( cb );
+					  }
+				  });
+		  
+	  }catch( Throwable e ){
+		  
+		  Throwable f = e.getCause();
+		  
+		  if ( f instanceof DownloadManagerException ){
+			  
+			  throw((DownloadManagerException)f);
+		  }
+		  
+		  throw( new DownloadManagerException( "Export failed", e ));
+	  }
+  }
+  
+  @Override
+  public void
+  exportFiles(
+	File						parent_dir,
+	List<DiskManagerFileInfo>	files )
+  
+	throws DownloadManagerException
+  {
+	  try{
+		  FileUtil.runAsTask(
+				  CoreOperation.OP_DOWNLOAD_EXPORT,
+				  new CoreOperationTask()
+				  {
+					  private ProgressCallback cb =
+						  new CoreOperationTask.ProgressCallbackAdapter()
+						  {
+						  	  private int state = ST_NONE;
+						  	
+							  @Override
+							  public int 
+							  getSupportedTaskStates()
+							  {
+								  return( ST_PAUSE | ST_RESUME | ST_CANCEL | ST_SUBTASKS );
+							  }
+						  };
+
+					  @Override
+					  public String 
+					  getName()
+					  {
+						  return( getDisplayName());
+					  }
+
+					  @Override
+					  public DownloadManager 
+					  getDownload()
+					  {
+						  return( DownloadManagerImpl.this );
+					  }
+
+					  @Override
+					  public String[] 
+					  getAffectedFileSystems()
+					  {
+						  return( FileUtil.getFileStoreNames( getAbsoluteSaveLocation(), parent_dir ));
+					  }
+
+					  @Override
+					  public boolean
+					  runOperation(
+						  CoreOperation operation)
+					  {
+						  try{
+							  copyDataFiles( parent_dir, files, cb );
+
+						  }catch( Throwable e ){
+
+							  throw( new RuntimeException( e ));
+						  }
+						  
+						  return( true );
 					  }
 
 					  @Override
@@ -6251,7 +6608,7 @@ DownloadManagerImpl
 
 	  File	old_file = FileUtil.newFile( getTorrentFileName() );
 
-	  if ( !old_file.exists()){
+	  if ( !FileUtil.exists( old_file )){
 		  
 		  // used to fail here but we might as well use our internal copy of the torrent file
 		  // don't resurrect it if the user has explicity deleted it (on removal, required  for
@@ -6274,7 +6631,7 @@ DownloadManagerImpl
 			  }
 		  }
 		  
-		  if ( !old_file.exists()){
+		  if ( !FileUtil.exists( old_file )){
 		  
 			  Debug.out( "torrent file '" + old_file + "' doesn't exist!" );
 		  
@@ -7366,7 +7723,7 @@ DownloadManagerImpl
 									return(
 										MessageText.getString(
 											"tps.incoming.details",
-											new String[]{ String.valueOf( tcp ), String.valueOf( udp + utp ), String.valueOf( total )} ));
+											new String[]{ String.valueOf( tcp ), utp + "/" + udp, String.valueOf( total )} ));
 								}
 							}
 
@@ -7708,7 +8065,7 @@ DownloadManagerImpl
 
 			try{
 					// Data files don't exist, so we just don't do anything.
-		    	if (!getSaveLocation().exists()) {return;}
+		    	if (!FileUtil.exists( getSaveLocation())) {return;}
 
 		    	DiskManager dm = this.getDiskManager();
 		    	if (dm != null) {
@@ -7837,17 +8194,5 @@ DownloadManagerImpl
 		Object	eventData )
 	{
 		globalManager.fireGlobalManagerEvent( eventType, this, eventData );
-	}
-
-	/* (non-Javadoc)
-	 * @see com.biglybt.core.download.DownloadManager#setFilePriorities(com.biglybt.core.disk.DiskManagerFileInfo[], int)
-	 */
-	@Override
-	public void setFilePriorities(DiskManagerFileInfo[] fileInfos, int priority) {
-		// TODO: Insted of looping, which fires off a lot of events,
-		//       do it more directly, and fire needed events once, at end
-		for (DiskManagerFileInfo fileInfo : fileInfos) {
-			fileInfo.setPriority(priority);
-		}
 	}
 }

@@ -22,6 +22,7 @@ package com.biglybt.core.tag.impl;
 
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.download.DownloadManagerState;
@@ -31,6 +32,7 @@ import com.biglybt.core.tag.*;
 import com.biglybt.core.tag.TagFeatureExecOnAssign.OptionsTemplateHandler;
 import com.biglybt.core.tag.TagFeatureProperties.TagProperty;
 import com.biglybt.core.tag.TagFeatureProperties.TagPropertyListener;
+import com.biglybt.core.tag.TagTypeListener.TagEvent;
 import com.biglybt.core.util.*;
 import com.biglybt.core.util.DataSourceResolver.DataSourceImporter;
 import com.biglybt.core.util.DataSourceResolver.ExportedDataSource;
@@ -81,11 +83,13 @@ TagBase
 	protected static final String	AT_RATELIMIT_MAX_AGGREGATE_SR_ACTION	= "rl.maxaggsr.a";
 	protected static final String	AT_RATELIMIT_MAX_AGGREGATE_SR_PRIORITY	= "rl.maxaggsr.p";
 	protected static final String	AT_RATELIMIT_FP_SEEDING					= "rl.fps";
+	protected static final String	AT_RATELIMIT_NOT_FP_SEEDING				= "rl.nfps";
 	protected static final String	AT_RATELIMIT_BOOST						= "rl.bst";
 	protected static final String	AT_RATELIMIT_MAX_ACTIVE_DL				= "rl.maxadl";
 	protected static final String	AT_RATELIMIT_MAX_ACTIVE_CD				= "rl.maxacd";
 	protected static final String	AT_RATELIMIT_ACTIVE_LIMITS_STRICT		= "rl.als";
-	
+	protected static final String	AT_RATELIMIT_MIN_ACTIVE_DL_BPS			= "rl.minadlbps";
+
 	protected static final String	AT_PROPERTY_PREFIX				= "pp.";
 	//protected static final String	AT_EOA_PREFIX					= "eoa.";	// meh, should be used but copy/paste error resulted in AT_PROPERTY_PREFIX being used instead 
 	protected static final String	AT_BYTES_UP						= "b.up";
@@ -105,13 +109,15 @@ TagBase
 	protected static final String	AT_AUTO_APPLY_SORT_INTERVAL		= "dl.auto.sort";
 	protected static final String	AT_WEIGHT						= "dl.weight";
 
-	private static final String[] EMPTY_STRING_LIST = {};
-
+	private static final String[]	EMPTY_STRING_LIST = {};
+			
 	final TagTypeBase	tag_type;
 
-	private final int			tag_id;
+	private final int	tag_id;
 	private String		tag_name;
 
+	private AtomicInteger	mutation_count = new AtomicInteger();
+	
 	private static final int TL_ADD 	= 1;
 	private static final int TL_REMOVE 	= 2;
 	private static final int TL_SYNC 	= 3;
@@ -153,6 +159,7 @@ TagBase
 	private long[]	colours;
 	private String	description;
 
+	private String 	image_file;
 	private int		image_sort_order = Integer.MIN_VALUE;
 
 	private TagFeatureRateLimit		tag_rl;
@@ -161,6 +168,8 @@ TagBase
 	private TagFeatureLimits		tag_limits;
 
 	private HashMap<String,Object>		transient_properties;
+	
+	private boolean is_removed;
 	
 	protected
 	TagBase(
@@ -362,7 +371,7 @@ TagBase
 
 		tag_name = name;
 
-		tag_type.fireMetadataChanged( this );
+		tag_type.fireMetadataChanged( this, TagEvent.EST_METADATA_NAME_CHANGED );
 	}
 
 		// public
@@ -589,13 +598,19 @@ TagBase
 	public String 
 	getImageFile()
 	{
-		return( readStringAttribute( AT_IMAGE_FILE, null ));
+		if ( image_file == null ){
+			image_file = readStringAttribute( AT_IMAGE_FILE, "" );
+		}
+		
+		return( image_file.isEmpty()?null:image_file );
 	}
 	
 	@Override
 	public void 
 	setImageFile(String id)
 	{
+		image_file = id==null?"":id;
+		
 		writeStringAttribute( AT_IMAGE_FILE, id );
 		
 		tag_type.fireMetadataChanged( this );
@@ -876,6 +891,32 @@ TagBase
 			if ( getMaxActiveDownloads() != max ){
 			
 				writeLongAttribute( AT_RATELIMIT_MAX_ACTIVE_DL, max );
+		
+				tag_type.fireMetadataChanged( this );
+			}
+		}
+	}
+	
+	public int
+	getMinActiveDownloadingSpeed()
+	{
+		if ( tag_rl != null ){
+			
+			return( readLongAttribute( AT_RATELIMIT_MIN_ACTIVE_DL_BPS, -1L ).intValue());
+		}
+		
+		return( -1 );
+	}
+
+	public void
+	setMinActiveDownloadingSpeed(
+		int			min )
+	{
+		if ( tag_rl != null ){
+			
+			if ( getMinActiveDownloadingSpeed() != min ){
+			
+				writeLongAttribute( AT_RATELIMIT_MIN_ACTIVE_DL_BPS, min );
 		
 				tag_type.fireMetadataChanged( this );
 			}
@@ -1430,7 +1471,7 @@ TagBase
 	public boolean
 	getFirstPrioritySeeding()
 	{
-		return( true );
+		return( false );
 	}
 
 	public void
@@ -1440,6 +1481,19 @@ TagBase
 		Debug.out( "not supported" );
 	}
 
+	public boolean
+	getNotFirstPrioritySeeding()
+	{
+		return( false );
+	}
+
+	public void
+	setNotFirstPrioritySeeding(
+		boolean		priority )
+	{
+		Debug.out( "not supported" );
+	}
+	
 	
 		// limits
 
@@ -2161,7 +2215,9 @@ TagBase
 					TagFeatureExecOnAssign.ACTION_ASSIGN_TAGS,
 					TagFeatureExecOnAssign.ACTION_REMOVE_TAGS,
 					TagFeatureExecOnAssign.ACTION_HOST,
-					TagFeatureExecOnAssign.ACTION_PUBLISH };
+					TagFeatureExecOnAssign.ACTION_PUBLISH,
+					TagFeatureExecOnAssign.ACTION_BAN 
+				};
 
 			String[] action_keys =
 				{ 	"label.apply.options.template",
@@ -2179,7 +2235,9 @@ TagBase
 					"label.assign.tags",
 					"label.remove.tags",
 					"menu.host.on.tracker",
-					"menu.publish.on.tracker"};
+					"menu.publish.on.tracker",
+					"label.ban" 
+				};
 
 			for ( int i=0; i<action_ids.length;i++ ){
 
@@ -2248,11 +2306,13 @@ TagBase
 	addTaggable(
 		Taggable	t )
 	{
+		mutation_count.incrementAndGet();
+		
+		tag_type.tagsOrMembershipChanged();
+		
 		t_listeners.dispatch( TL_ADD, t );
 
 		tag_type.taggableAdded( this, t );
-
-		tag_type.fireMembershipChanged( this );
 
 		if ( tag_limits != null ){
 
@@ -2264,15 +2324,23 @@ TagBase
 	public void
 	removeTaggable(
 		Taggable	t )
-	{
+	{	
+		mutation_count.incrementAndGet();
+		
+		tag_type.tagsOrMembershipChanged();
+		
 		t_listeners.dispatch( TL_REMOVE, t );
 
 		tag_type.taggableRemoved( this, t );
-
-		tag_type.fireMembershipChanged( this );
-
 	}
 
+	@Override
+	public int 
+	getTaggablesMutationCount()
+	{
+		return( mutation_count.get());
+	}
+	
 	protected void
 	sync()
 	{
@@ -2292,7 +2360,17 @@ TagBase
 	@Override
 	public void
 	removeTag()
-	{
+	{	
+		synchronized( this ){
+			
+			if ( is_removed ){
+				
+				return;
+			}
+			
+			is_removed = true;
+		}
+		
 		boolean was_rss = isTagRSSFeedEnabled();
 
 		tag_type.removeTag( this );
@@ -2305,6 +2383,16 @@ TagBase
 		}
 
 		saveTransientStuff();
+	}
+	
+	@Override
+	public boolean 
+	isTagRemoved()
+	{
+		synchronized( this ){
+			
+			return( is_removed );
+		}
 	}
 
 	@Override
@@ -2366,9 +2454,9 @@ TagBase
 
 				transient_properties.put( property, value );
 			}
-
-			tag_type.fireMetadataChanged( this );
 		}
+		
+		tag_type.fireMetadataChanged( this );
 	}
 
 	@Override
@@ -2412,10 +2500,14 @@ TagBase
 
 		for( Taggable t: taggables ){
 
+			tag_type.tagsOrMembershipChanged();
+			
 			t_listeners.dispatch( TL_REMOVE, t );
 
 			tag_type.taggableRemoved( this, t );
 		}
+		
+		mutation_count.incrementAndGet();
 	}
 
 	@Override

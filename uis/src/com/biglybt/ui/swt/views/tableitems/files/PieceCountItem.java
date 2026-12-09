@@ -32,8 +32,8 @@ public class PieceCountItem
        implements TableCellRefreshListener
 {
   /** Default Constructor */
-  public PieceCountItem() {
-    super("numberofpieces", ALIGN_TRAIL, POSITION_LAST, 75, TableManager.TABLE_TORRENT_FILES);
+  public PieceCountItem(String TableID) {
+    super("numberofpieces", ALIGN_TRAIL, POSITION_LAST, 75, TableID);
   }
 
 	@Override
@@ -47,7 +47,7 @@ public class PieceCountItem
   @Override
   public void refresh(TableCell cell) {
     DiskManagerFileInfo fileInfo = (DiskManagerFileInfo)cell.getDataSource();
-    long value = (fileInfo == null) ? 0 : fileInfo.getNbPieces();
+    long value = (fileInfo == null) ? 0 : (fileInfo.isMetadataDownload()?-1:fileInfo.getNbPieces());
 
     if( !cell.setSortValue( value ) && cell.isValid() ) {
       return;

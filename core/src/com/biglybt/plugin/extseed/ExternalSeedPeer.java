@@ -335,7 +335,7 @@ ExternalSeedPeer
 
 				if ( peer_added ){
 
-					plugin.log( reader.getName() + " failed - " + reader.getStatus() + ", permanent = " + reader.isPermanentlyUnavailable());
+					plugin.log( download.getName() + ": " + reader.getName() + " failed - " + reader.getStatus() + ", permanent = " + reader.isPermanentlyUnavailable());
 
 					peer_added	= false;
 
@@ -846,11 +846,11 @@ ExternalSeedPeer
 	}
 
 	@Override
-	public int
+	public long
 	readBytes(
-		int	max )
+		long	max )
 	{
-		int	res = reader.readBytes( max );
+		long	res = reader.readBytes( max );
 
 		if ( res > 0 ){
 
@@ -861,9 +861,9 @@ ExternalSeedPeer
 	}
 
 	@Override
-	public int
+	public long
 	writeBytes(
-		int	max )
+		long	max )
 	{
 		throw( new RuntimeException( "Not supported" ));
 	}

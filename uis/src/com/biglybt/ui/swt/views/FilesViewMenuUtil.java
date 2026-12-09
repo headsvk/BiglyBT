@@ -41,6 +41,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.*;
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.disk.DiskManagerFileInfo;
+import com.biglybt.core.disk.DiskManagerFileInfoSet;
 import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.download.DownloadManagerListener;
 import com.biglybt.core.download.DownloadManagerState;
@@ -60,6 +61,7 @@ import com.biglybt.ui.swt.MenuBuildUtils;
 import com.biglybt.ui.swt.Messages;
 import com.biglybt.ui.swt.SimpleTextEntryWindow;
 import com.biglybt.ui.swt.TextViewerWindow;
+import com.biglybt.ui.swt.TorrentUtil;
 import com.biglybt.ui.swt.Utils;
 import com.biglybt.ui.swt.columns.torrent.ColumnUnopened;
 import com.biglybt.ui.swt.mainwindow.ClipboardCopy;
@@ -123,7 +125,7 @@ public class FilesViewMenuUtil
 			// Invoke open on enter, double click
 			menu.setDefaultItem(itemOpen);
 				
-			itemOpenWith = MenuBuildUtils.addOpenWithMenu( menu, false, all_files );
+			itemOpenWith = MenuBuildUtils.addOpenWithMenu( menu, false, all_files, false );
 			
 			// Explore  (Copied from MyTorrentsView)
 			final boolean use_open_containing_folder = COConfigurationManager.getBooleanParameter("MyTorrentsView.menu.show_parent_folder_enabled");
@@ -258,6 +260,11 @@ public class FilesViewMenuUtil
 		itemRetarget.setData("rename", Boolean.valueOf(false));
 		itemRetarget.setData("retarget", Boolean.valueOf(true));
 		itemRetarget.setData("batch", Boolean.valueOf(false));
+
+		// export files
+		
+		final MenuItem itemExportFiles = new MenuItem(menu, SWT.PUSH);
+		Messages.setLanguageText(itemExportFiles, "FilesView.menu.exportfiles");
 
 		// recheck
 
@@ -455,6 +462,7 @@ public class FilesViewMenuUtil
 			itemRetarget.setEnabled(false);
 			itemRevertFiles.setEnabled(false);
 			itemRecheckFiles.setEnabled(false);
+			itemExportFiles.setEnabled(false);
 			itemLocateFiles.setEnabled(false);
 			itemfindMore.setEnabled(false);
 			if ( itemClearLinks != null ){
@@ -562,7 +570,7 @@ public class FilesViewMenuUtil
 					}
 				}
 
-				File target = dm_state.getFileLink( file_info.getIndex(), file_nolink );
+				File target = dm_state.getFileLink( file_info.getIndex());
 
 			   	if ( target != null ){
 
@@ -600,7 +608,7 @@ public class FilesViewMenuUtil
 			
 			itemOpen.setEnabled(open);
 			
-			itemOpenWith.setEnabled(MenuBuildUtils.hasOpenWithMenu( all_files ) && open);
+			itemOpenWith.setEnabled(MenuBuildUtils.hasOpenWithMenu( all_files, false ) && open);
 		}
 
 		// can't rename files for non-persistent downloads (e.g. shares) as these
@@ -675,6 +683,14 @@ public class FilesViewMenuUtil
 			itemfindMore.setEnabled( all_files.size() == 1 );
 		}
 
+		itemExportFiles.setEnabled( hasSelection );
+		itemExportFiles.addListener(SWT.Selection, new Listener() {
+			@Override
+			public void handleEvent(Event event) {
+
+				exportFiles( all_files );
+			}
+		});
 		
 		itemRecheckFiles.setEnabled( true );
 		itemRecheckFiles.addListener(SWT.Selection, new Listener() {
@@ -1255,6 +1271,10 @@ public class FilesViewMenuUtil
 					} else {
 						// Parent directory has changed.
 						
+							// e.g. a/b/c/d/fred.gif 
+							// if the rename applies to "c" (e.g. -> Z) then the structure map will 
+							// map fred.gif -> a/b/c (i.e. the parent of "c")
+						
 						if ( structure_map != null ){
 							
 							String node = structure_map.get( fileInfo );
@@ -1269,7 +1289,7 @@ public class FilesViewMenuUtil
 									
 									rel_path = rel_path.substring( 0, pos );
 								
-									if ( rel_path.startsWith( node )){
+									if ( rel_path.length() > node.length() && rel_path.startsWith( node )){
 									
 										String subfolder = node.isEmpty()?rel_path:rel_path.substring( node.length() + 1);
 									
@@ -1491,6 +1511,31 @@ public class FilesViewMenuUtil
 		}
 	}
 
+	public static void
+	exportFiles(
+		List<DiskManagerFileInfo> file_list ) 
+	{
+
+		if (file_list == null || file_list.size() == 0) {
+			return;
+		}
+
+		Map<DownloadManager, List<DiskManagerFileInfo>> mapDMtoDMFI = new IdentityHashMap<>();
+
+		for ( DiskManagerFileInfo file: file_list ){
+
+			DownloadManager dm = file.getDownloadManager();
+			List<DiskManagerFileInfo> listFileInfos = mapDMtoDMFI.get(dm);
+			if (listFileInfos == null) {
+				listFileInfos = new ArrayList<>(1);
+				mapDMtoDMFI.put(dm, listFileInfos);
+			}
+			listFileInfos.add(file);
+		}
+
+		TorrentUtil.exportFiles(Utils.findAnyShell(), mapDMtoDMFI);
+	}
+	
 	public static void recheckFiles(List<DiskManagerFileInfo> file_list ) {
 
 		if (file_list == null || file_list.size() == 0) {
@@ -1613,11 +1658,16 @@ public class FilesViewMenuUtil
 			return;
 		}
 
-		if (type == PRIORITY_NUMERIC) {
+		if ( type == PRIORITY_NUMERIC ){
+			
 			changePriorityManual(file_list);
+			
 			return;
-		}else if (type == PRIORITY_NUMERIC_AUTO ) {
+			
+		}else if (type == PRIORITY_NUMERIC_AUTO ){
+			
 			changePriorityAuto(file_list);
+			
 			return;
 		}
 
@@ -1635,25 +1685,32 @@ public class FilesViewMenuUtil
 		}
 		boolean skipped = (type == PRIORITY_SKIPPED || type == PRIORITY_DELETE);
 		boolean delete_action = (type == PRIORITY_DELETE);
+		
+		int newPriority = Integer.MIN_VALUE;
+		
+		if ( type == PRIORITY_NORMAL ){
+
+			newPriority = 0;
+
+		}else if (type == PRIORITY_HIGH ){
+
+			newPriority = 1;
+			
+		}else if (type == PRIORITY_LOW ){
+
+			newPriority = -1;
+		}
+		
 		for (DownloadManager dm : mapDMtoDMFI.keySet()) {
 			ArrayList<DiskManagerFileInfo> list = mapDMtoDMFI.get(dm);
 			DiskManagerFileInfo[] fileInfos = list.toArray(new DiskManagerFileInfo[0]);
-
-			if ( type == PRIORITY_NORMAL ){
-
-				dm.setFilePriorities(fileInfos, 0);
-
-			}else if (type == PRIORITY_HIGH ){
-
-				dm.setFilePriorities(fileInfos, 1);
-
-			}else if (type == PRIORITY_LOW ){
-
-				dm.setFilePriorities(fileInfos, -1);
+						
+			if ( newPriority != Integer.MIN_VALUE ){
+				
+				setPriorities( dm, fileInfos, newPriority );
 			}
 
 			setSkipped(dm, fileInfos, skipped, delete_action?1:0, prompt );
-
 		}
 	}
 
@@ -1724,13 +1781,14 @@ public class FilesViewMenuUtil
 						mapDMtoDMFI.put(dm, listFileInfos);
 					}
 					listFileInfos.add(file);
-
-					file.setPriority(priority);
 				}
 
 				for (DownloadManager dm : mapDMtoDMFI.keySet()) {
 					ArrayList<DiskManagerFileInfo> list = mapDMtoDMFI.get(dm);
 					DiskManagerFileInfo[] fileInfos = list.toArray(new DiskManagerFileInfo[0]);
+					
+					setPriorities( dm, fileInfos, priority );
+					
 					setSkipped(dm, fileInfos, false, 0, true);
 				}
 			}
@@ -1745,6 +1803,8 @@ public class FilesViewMenuUtil
 
 		Map<DownloadManager, ArrayList<DiskManagerFileInfo>> mapDMtoDMFI = new IdentityHashMap<>();
 
+		Map<DiskManagerFileInfo,Integer>		priorityMap = new IdentityHashMap<>();
+		
 		for ( DiskManagerFileInfo file: file_list ){
 			DownloadManager dm = file.getDownloadManager();
 
@@ -1755,7 +1815,7 @@ public class FilesViewMenuUtil
 			}
 			listFileInfos.add(file);
 
-			file.setPriority(priority++);
+			priorityMap.put( file, priority++ );
 		}
 
 		for ( Map.Entry<DownloadManager,ArrayList<DiskManagerFileInfo>> entry: mapDMtoDMFI.entrySet()){
@@ -1788,13 +1848,16 @@ public class FilesViewMenuUtil
 
 			for ( DiskManagerFileInfo file: files ){
 
-				file.setPriority( --next_priority );
+				priorityMap.put( file, --next_priority );
 			}
 		}
 
 		for (DownloadManager dm : mapDMtoDMFI.keySet()) {
 			ArrayList<DiskManagerFileInfo> list = mapDMtoDMFI.get(dm);
 			DiskManagerFileInfo[] fileInfos = list.toArray(new DiskManagerFileInfo[0]);
+			
+			setPriorities(dm, fileInfos, priorityMap);
+			
 			setSkipped(dm, fileInfos, false, 0, true);
 		}
 	}
@@ -2181,7 +2244,10 @@ public class FilesViewMenuUtil
 				}
 
 				@Override
-				public void run(CoreOperation operation) {
+				public boolean 
+				runOperation(
+					CoreOperation operation)
+				{
 					boolean went_async = false;
 
 					try{
@@ -2223,6 +2289,8 @@ public class FilesViewMenuUtil
 							}
 						}
 					}
+					
+					return( true );
 				}
 			});
 		}catch( Throwable e ){
@@ -2277,7 +2345,10 @@ public class FilesViewMenuUtil
 					}
 	
 					@Override
-					public void run(CoreOperation operation) {
+					public boolean 
+					runOperation(
+						CoreOperation operation) 
+					{
 						boolean went_async = false;
 	
 						try{
@@ -2326,6 +2397,8 @@ public class FilesViewMenuUtil
 								}
 							}
 						}
+						
+						return( true );
 					}
 				});
 		}catch( Throwable e ){
@@ -2333,6 +2406,68 @@ public class FilesViewMenuUtil
 			if ( done != null ){
 				done.run();
 			}
+		}
+	}
+	
+	private static void
+	setPriorities(
+		DownloadManager			manager,
+		DiskManagerFileInfo[]	fileInfos, 
+		int						newPriority )
+	{
+		DiskManagerFileInfoSet set = manager.getDiskManagerFileInfoSet();
+
+		int[]	priorities = new int[set.nbFiles()];
+		
+		DiskManagerFileInfo[] allFiles = set.getFiles();
+		
+		for ( DiskManagerFileInfo file: allFiles ){
+			
+			priorities[file.getIndex()] = file.getPriority();
+		}
+		
+		for ( DiskManagerFileInfo file: fileInfos ){
+			
+			priorities[file.getIndex()] = newPriority;
+		}
+		
+		set.setPriority( priorities );
+	}
+	
+	private static void
+	setPriorities(
+		DownloadManager						manager,
+		DiskManagerFileInfo[]				fileInfos, 
+		Map<DiskManagerFileInfo,Integer>	priorityMap )
+	{
+		DiskManagerFileInfoSet set = manager.getDiskManagerFileInfoSet();
+
+		int[]	priorities = new int[set.nbFiles()];
+		
+		DiskManagerFileInfo[] allFiles = set.getFiles();
+		
+		for ( DiskManagerFileInfo file: allFiles ){
+			
+			priorities[file.getIndex()] = file.getPriority();
+		}
+		
+		boolean changed = false;
+		
+		for ( DiskManagerFileInfo file: fileInfos ){
+			
+			Integer p = priorityMap.get( file );
+			
+			if ( p != null ){
+			
+				priorities[file.getIndex()] = p;
+				
+				changed = true;
+			}
+		}
+		
+		if ( changed ){
+		
+			set.setPriority( priorities );
 		}
 	}
 	
@@ -2620,7 +2755,7 @@ public class FilesViewMenuUtil
 
 				DownloadManager manager = file_info.getDownloadManager();
 
-				File source = file_info.getDownloadManager().getDownloadState().getFileLink( file_info.getIndex(), target );
+				File source = file_info.getDownloadManager().getDownloadState().getFileLink( file_info.getIndex());
 
 			   	if ( source != null ){
 

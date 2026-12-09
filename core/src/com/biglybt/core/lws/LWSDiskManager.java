@@ -173,7 +173,7 @@ LWSDiskManager
 			}
 		}catch( Throwable e ){
 
-			setFailed( DiskManager.ET_OTHER, "Start failed", e );
+			setFailed( DiskManager.ET_OTHER, "Start failed", e, false );
 		}
 	}
 
@@ -235,7 +235,7 @@ LWSDiskManager
 
 		}catch( Throwable e ){
 
-			setFailed( DiskManager.ET_READ_ERROR, "getFiles failed", e );
+			setFailed( DiskManager.ET_READ_ERROR, "getFiles failed", e, false );
 
 			return( null );
 
@@ -307,6 +307,11 @@ LWSDiskManager
 		throw( new RuntimeException( "filesExist not implemented" ));
 	}
 
+	@Override
+	public void 
+	rateLimitChanged()
+	{
+	}
 
 	@Override
 	public DiskManagerWriteRequest
@@ -481,7 +486,56 @@ LWSDiskManager
 	public DiskManagerFileInfoSet
 	getFileSet()
 	{
-		throw( new RuntimeException( "getFileSet not implemented" ));
+		return( 
+			new DiskManagerFileInfoSet()
+			{
+				public void
+				load(
+					int[]		priorities,
+					boolean[]	skipped )
+				{
+				}
+				
+				public boolean[] 
+				setStorageTypes(
+					boolean[]	toChange, 
+					int			newStroageType, 
+					boolean		force )
+				{
+					return( new boolean[toChange.length]);
+				}
+	
+				public void 
+				setPriority(
+					int[] newPriorities )
+				{
+				}
+	
+				public void 
+				setSkipped(
+					boolean[]	toChange, 
+					boolean		setSkipped )
+				{
+				}
+				
+				public int[]
+				getStorageTypes()
+				{
+					return( new int[]{ DiskManagerFileInfo.ST_LINEAR });
+				}
+				
+				public DiskManagerFileInfo[] 
+				getFiles()
+				{
+					return( files );
+				}
+				
+				public int 
+				nbFiles()
+				{
+					return( files.length );
+				}
+			});
 	}
 
 	@Override
@@ -770,7 +824,8 @@ LWSDiskManager
 	setFailed(
 		int				type,
 		String			reason,
-		Throwable		cause )
+		Throwable		cause,
+		boolean			can_continue )
 	{
 		started = false;
 
@@ -794,6 +849,13 @@ LWSDiskManager
 		error_type		= ET_OTHER;
 	}
 
+	@Override
+	public boolean
+	isUploadOnly()
+	{
+		return( false );
+	}
+	
 	@Override
 	public TOTorrent
 	getTorrent()

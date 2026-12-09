@@ -1,19 +1,19 @@
 /*
- * Copyright (C) Azureus Software, Inc, All Rights Reserved.
+ * Copyright (C) Bigly Software.  All Rights Reserved.
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details ( see the LICENSE file ).
+ * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
 package com.biglybt.ui.swt.views.tableitems.files;
@@ -27,8 +27,8 @@ public class LastPieceItem
        implements TableCellRefreshListener
 {
   /** Default Constructor */
-  public LastPieceItem() {
-    super("lastpiece", ALIGN_TRAIL, POSITION_LAST, 75, TableManager.TABLE_TORRENT_FILES);
+  public LastPieceItem(String TableID) {
+    super("lastpiece", ALIGN_TRAIL, POSITION_LAST, 75, TableID);
 	  setDefaultSortAscending(true);
   }
 
@@ -45,8 +45,8 @@ public class LastPieceItem
     DiskManagerFileInfo fileInfo = (DiskManagerFileInfo)cell.getDataSource();
     long sort_value;
 
-    if ( fileInfo == null ){
-    	sort_value = 0;
+    if ( fileInfo == null || fileInfo.isMetadataDownload()){
+    	sort_value = -1;
     }else{
     	sort_value = fileInfo.getLastPieceNumber();
 

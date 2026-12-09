@@ -36,6 +36,7 @@ import com.biglybt.core.networkmanager.admin.NetworkAdmin;
 import com.biglybt.core.peer.util.PeerUtils;
 import com.biglybt.core.torrent.TOTorrent;
 import com.biglybt.core.util.*;
+import com.biglybt.pif.Plugin;
 import com.biglybt.pif.PluginInterface;
 import com.biglybt.pif.download.Download;
 import com.biglybt.pif.peers.Peer;
@@ -288,6 +289,12 @@ BuddyPluginUtils
 		return( null );
 	}
 
+	public static boolean
+	isBetaChatEnabled()
+	{
+		return( BuddyPlugin.isBetaChatEnabled());
+	}
+	
 	public static boolean
 	isBetaChatAvailable()
 	{
@@ -676,6 +683,43 @@ BuddyPluginUtils
 		return( key );
 	}
 
+	public static boolean
+	isUnknownDownloadChatKey(
+		String		key )
+	{
+		if ( !key.startsWith( "Download:" )){
+			
+			return( false );
+		}
+		
+		if ( !key.endsWith( "}" )){
+			
+			return( false );
+		}
+		
+		int pos = key.lastIndexOf( "{" );
+		
+		if ( pos >= 0 ){
+		
+			String hash_str = key.substring( pos+1, key.length()-1 );
+			
+			if ( hash_str.length() == 40 ){
+				
+				byte[] hash = ByteFormatter.decodeString( hash_str );
+				
+				if ( hash != null ){
+					
+					if ( CoreFactory.getSingleton().getGlobalManager().getDownloadManager( new HashWrapper( hash )) == null ){
+												
+						return( true );
+					}
+				}
+			}
+		}
+		
+		return( false );
+	}
+	
 	public static String
 	getTrackerChatKey(
 		String		url )

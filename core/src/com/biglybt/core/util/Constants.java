@@ -145,11 +145,11 @@ Constants
 	public static final String BIGLY_PEER_ID						= "BI";
 
 	
-	public static final String BIGLYBT_VERSION  = "3.6.0.0";
+	public static final String BIGLYBT_VERSION  = "4.2.0.0";
 	
 	//public static final String BUILD_VERSION  = "@build.version@";   //Ant replace - believed dead
 	public static final String SUBVERSION		= "";
-	public static final byte[] VERSION_ID       = ("-" + BIGLY_PEER_ID + "3600" + "-").getBytes();  //MUST be 8 chars long!
+	public static final byte[] VERSION_ID       = ("-" + BIGLY_PEER_ID + "4200" + "-").getBytes();  //MUST be 8 chars long!
 
 	/* Android: Never do CVS-only stuff
 	private static final boolean FORCE_NON_CVS = System.getProperty( "az.force.noncvs", "0" ).equals( "1" );
@@ -438,7 +438,8 @@ Constants
 	public static final boolean isJava11OrHigher;
 	public static final boolean isJava12OrHigher;
 	public static final boolean isJava18OrHigher;
-
+	public static final boolean isJava24OrHigher;
+	
 	static{
 		// http://www.oracle.com/technetwork/java/javase/versioning-naming-139433.html
 		// should always start with n.n.
@@ -453,6 +454,7 @@ Constants
 		boolean	_11plus;
 		boolean	_12plus;
 		boolean	_18plus;
+		boolean	_24plus;
 
 		try{
 			// from Java 9 we need to drop stuff after a + or - as we can have 9-ea (well, the + case shouldn't occur in java.version but whatever)
@@ -478,6 +480,7 @@ Constants
 			_11plus = first >= 11;
 			_12plus = first >= 12;
 			_18plus = first >= 18;
+			_24plus = first >= 24;
 
 		}catch( Throwable e ){
 
@@ -491,6 +494,7 @@ Constants
 			_11plus = false;
 			_12plus = false;
 			_18plus = false;
+			_24plus = false;
 		}
 
 		isJava8OrHigher		= _8plus;
@@ -499,6 +503,7 @@ Constants
 		isJava11OrHigher	= _11plus;
 		isJava12OrHigher	= _12plus;
 		isJava18OrHigher	= _18plus;
+		isJava24OrHigher	= _24plus;
 	}
 */
 	public static final boolean isJava7OrHigher = true;
@@ -508,6 +513,7 @@ Constants
 	public static final boolean isJava11OrHigher = false;
 	public static final boolean isJava12OrHigher = false;
 	public static final boolean isJava18OrHigher = false;
+	public static final boolean isJava24OrHigher = false;
 
 	public static final String	FILE_WILDCARD = isWindows?"*.*":"*";
 

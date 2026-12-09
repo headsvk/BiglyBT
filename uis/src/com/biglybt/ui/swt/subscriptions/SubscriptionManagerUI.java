@@ -408,6 +408,170 @@ SubscriptionManagerUI
 		icon_rss_some_add_small	= icon_rss_all_add_small;
 		icon_rss_some_add_big	= icon_rss_some_add_small;
 
+		mdi.registerViewTitleInfoFactory(
+			MultipleDocumentInterface.SIDEBAR_SECTION_SUBSCRIPTIONS,
+			(mdientry,ds)->{
+				ViewTitleInfo vti = new ViewTitleInfo()
+					{
+					private final MdiEntryVitalityImage		addSub;
+					private final MdiEntryVitalityImage		warnSub;
+					private final MdiEntryVitalityImage		infoSub;
+						
+						private long	last_avail_calc = -1;
+						private int		last_avail;
+	
+						
+						{
+							if ( mdientry != null ){
+								
+								addSub = mdientry.addVitalityImage("image.sidebar.subs.add");
+	
+								if (addSub != null) {
+									addSub.setToolTip(MessageText.getString("subscriptions.add.tooltip"));
+	
+									addSub.addListener(new MdiEntryVitalityImageListener() {
+										@Override
+										public void mdiEntryVitalityImage_clicked(int x, int y) {
+											new SubscriptionWizard();
+	
+											refreshTitles( mdiEntryOverview );
+										}
+									});
+								}
+	
+								warnSub = mdientry.addVitalityImage(ALERT_IMAGE_ID);
+								if (warnSub != null) {
+									warnSub.setVisible(false);
+								}
+	
+								infoSub = mdientry.addVitalityImage(INFO_IMAGE_ID);
+								if (infoSub != null) {
+									infoSub.setVisible(false);
+								}
+							}else{
+								addSub = warnSub = infoSub = null;
+							}
+						}
+						
+						@Override
+						public Object
+						getTitleInfoProperty(
+							int propertyID)
+						{
+							Object result = null;
+	
+							if ( propertyID == TITLE_FACTORY_ID ){
+								
+								return( MultipleDocumentInterface.SIDEBAR_SECTION_SUBSCRIPTIONS );
+								
+							}else if (propertyID == TITLE_INDICATOR_TEXT) {
+	
+								//boolean expanded = headerEntry.isExpanded();
+	
+									// always treat as collapsed - due to various sidebar restructuring this had effectively been
+									// the case for quite a while and people complained when it reverted to the original way of working
+	
+								boolean expanded = false;
+	
+								SubscriptionManager subs_man = SubscriptionManagerFactory.getSingleton();
+	
+								Subscription[] subs = subs_man.getSubscriptions(true);
+	
+								if ( expanded ){
+	
+									if (warnSub != null) {
+										warnSub.setVisible(false);
+									}
+	
+								}else{
+	
+									int total = 0;
+	
+									boolean warn = false;
+	
+									String error_str = "";
+	
+									for (Subscription s : subs) {
+	
+										SubscriptionHistory history = s.getHistory();
+	
+										total += history.getNumUnread();
+	
+										String last_error = history.getLastError();
+	
+										if (last_error != null && last_error.length() > 0) {
+	
+											boolean auth_fail = history.isAuthFail();
+	
+											if (history.getConsecFails() >= 3 || auth_fail) {
+	
+												warn = true;
+	
+												if (error_str.length() > 128) {
+	
+													if (!error_str.endsWith(", ...")) {
+	
+														error_str += ", ...";
+													}
+												} else {
+	
+													error_str += (error_str.length() == 0 ? "" : ", ")
+															+ last_error;
+												}
+											}
+										}
+									}
+	
+									if (warnSub != null) {
+										warnSub.setVisible(warn);
+										warnSub.setToolTip(error_str);
+									}
+	
+									if (total > 0) {
+	
+										result = String.valueOf( total );
+									}
+								}
+	
+								if (infoSub != null) {
+		  						if ( subs.length == 0 && !COConfigurationManager.getBooleanParameter( "subscriptions.wizard.shown", false )){
+	
+		  							long now = SystemTime.getMonotonousTime();
+	
+		  							if ( 	last_avail_calc == -1 ||
+		  									now - last_avail_calc > 60*1000 ){
+	
+		  								last_avail = subs_man.getKnownSubscriptionCount();
+	
+		  								last_avail_calc = now;
+		  							}
+	
+		  							if ( last_avail > 0 ){
+	
+		  								infoSub.setVisible( true );
+	
+		  								infoSub.setToolTip(
+		  									MessageText.getString(
+		  										"subscriptions.info.avail",
+		  										new String[]{
+		  											String.valueOf( last_avail )
+		  										}));
+		  							}
+		  						}else{
+	
+		  							infoSub.setVisible( false );
+		  						}
+								}
+							}
+	
+							return( result );
+						}
+					};
+			
+					return( vti );
+			
+			});
+			
 		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_SUBSCRIPTIONS,
 				new MdiEntryCreationListener() {
 					@Override
@@ -1173,6 +1337,13 @@ SubscriptionManagerUI
 
 						cell.setSortValue( 0 );
 					}
+					
+					TableColumn tableColumn = cell.getTableColumn();
+					
+					if ( tableColumn != null && tableColumn.getPreferredWidth() < 32 ){
+					
+						cell.getTableColumn().setPreferredWidth( 32 );
+					}
 				}
 			};
 
@@ -1479,151 +1650,15 @@ SubscriptionManagerUI
 			});
 	}
 
-	private void setupHeader(MultipleDocumentInterface mdi,
-			final MdiEntry headerEntry) {
+	private void 
+	setupHeader(
+		MultipleDocumentInterface	mdi,
+		MdiEntry					headerEntry )
+	{
 
-		MdiEntryVitalityImage addSub = headerEntry.addVitalityImage("image.sidebar.subs.add");
+		ViewTitleInfo title_info  = mdi.createViewTitleInfo( MultipleDocumentInterface.SIDEBAR_SECTION_SUBSCRIPTIONS, headerEntry, null );
 
-		if (addSub != null) {
-			addSub.setToolTip(MessageText.getString("subscriptions.add.tooltip"));
-
-			addSub.addListener(new MdiEntryVitalityImageListener() {
-				@Override
-				public void mdiEntryVitalityImage_clicked(int x, int y) {
-					new SubscriptionWizard();
-
-					refreshTitles( mdiEntryOverview );
-				}
-			});
-		}
-
-		final MdiEntryVitalityImage warnSub = headerEntry.addVitalityImage(ALERT_IMAGE_ID);
-		if (warnSub != null) {
-			warnSub.setVisible(false);
-		}
-
-		final MdiEntryVitalityImage infoSub = headerEntry.addVitalityImage(INFO_IMAGE_ID);
-		if (infoSub != null) {
-			infoSub.setVisible(false);
-		}
-
-
-		headerEntry.setViewTitleInfo(
-			new ViewTitleInfo()
-			{
-				private long	last_avail_calc = -1;
-				private int		last_avail;
-
-				@Override
-				public Object
-				getTitleInfoProperty(
-					int propertyID)
-				{
-					Object result = null;
-
-					if (propertyID == TITLE_INDICATOR_TEXT) {
-
-						//boolean expanded = headerEntry.isExpanded();
-
-							// always treat as collapsed - due to various sidebar restructuring this had effectively been
-							// the case for quite a while and people complained when it reverted to the original way of working
-
-						boolean expanded = false;
-
-						SubscriptionManager subs_man = SubscriptionManagerFactory.getSingleton();
-
-						Subscription[] subs = subs_man.getSubscriptions(true);
-
-						if ( expanded ){
-
-							if (warnSub != null) {
-								warnSub.setVisible(false);
-							}
-
-						}else{
-
-							int total = 0;
-
-							boolean warn = false;
-
-							String error_str = "";
-
-							for (Subscription s : subs) {
-
-								SubscriptionHistory history = s.getHistory();
-
-								total += history.getNumUnread();
-
-								String last_error = history.getLastError();
-
-								if (last_error != null && last_error.length() > 0) {
-
-									boolean auth_fail = history.isAuthFail();
-
-									if (history.getConsecFails() >= 3 || auth_fail) {
-
-										warn = true;
-
-										if (error_str.length() > 128) {
-
-											if (!error_str.endsWith(", ...")) {
-
-												error_str += ", ...";
-											}
-										} else {
-
-											error_str += (error_str.length() == 0 ? "" : ", ")
-													+ last_error;
-										}
-									}
-								}
-							}
-
-							if (warnSub != null) {
-								warnSub.setVisible(warn);
-								warnSub.setToolTip(error_str);
-							}
-
-							if (total > 0) {
-
-								result = String.valueOf( total );
-							}
-						}
-
-						if (infoSub != null) {
-  						if ( subs.length == 0 && !COConfigurationManager.getBooleanParameter( "subscriptions.wizard.shown", false )){
-
-  							long now = SystemTime.getMonotonousTime();
-
-  							if ( 	last_avail_calc == -1 ||
-  									now - last_avail_calc > 60*1000 ){
-
-  								last_avail = subs_man.getKnownSubscriptionCount();
-
-  								last_avail_calc = now;
-  							}
-
-  							if ( last_avail > 0 ){
-
-  								infoSub.setVisible( true );
-
-  								infoSub.setToolTip(
-  									MessageText.getString(
-  										"subscriptions.info.avail",
-  										new String[]{
-  											String.valueOf( last_avail )
-  										}));
-  							}
-  						}else{
-
-  							infoSub.setVisible( false );
-  						}
-						}
-					}
-
-					return( result );
-				}
-			});
+		headerEntry.setViewTitleInfo( title_info );
 	}
 
 	protected void
@@ -1676,8 +1711,6 @@ SubscriptionManagerUI
 	{
 		if (!subs.isSubscribed()){
 
-				// user may have deleted subscrtipion, but our register is staill there
-
 			return null;
 		}
 
@@ -1706,7 +1739,7 @@ SubscriptionManagerUI
 		name_map.put( subs_name, key );
 
 		MdiEntry[] existing = mdi.getEntries();
-
+		
 		for ( MdiEntry e: existing ){
 
 			String id = e.getViewID();
@@ -1828,12 +1861,14 @@ SubscriptionManagerUI
 							null,
 							parent_name,
 							parent, null, false, parent_prev_id );
+					
+					parent_views.put( parent_name, parent_entry );
 				}
 			}
 
 			entry = mdi.createEntry(new UISWTViewBuilderCore(key, null,
 					SubscriptionView.class).setParentEntryID(
-							parent_entry.getViewID()).setInitialDatasource(subs),
+							parent_entry.getViewID()).setInitialDatasource(subs).setPreferredAfterID(prev_id),
 					true);
 		}
 
@@ -2038,6 +2073,8 @@ SubscriptionManagerUI
 					.getScheduler()
 					.downloadAsync(sub, true));
 
+			menu_creator.newSeparator();
+			
 			menu_creator.newItem("Subscription.menu.clearall",
 				(SelectionList_NoTemplates) (subs) -> {
 					for (Subscription sub : subs) {
@@ -2984,8 +3021,6 @@ SubscriptionManagerUI
 	{
 		SubscriptionHistory history = subs.getHistory();
 
-		SimpleDateFormat df = new SimpleDateFormat();
-
 		String last_error = history.getLastError();
 
 		if ( last_error == null ){
@@ -3063,7 +3098,14 @@ SubscriptionManagerUI
 		int	 check_freq			= history.getCheckFrequencyMins();
 		long last_new_result 	= history.getLastNewResultTime();
 		long next_scan 			= history.getNextScanTime();
-
+		
+		long next_sched = history.getNextScheduledUpdate();
+		
+		if ( next_sched> 0 ){
+			
+			next_scan = next_sched;
+		}
+		
 		int max_results = history.getMaxNonDeletedResults();
 
 		if ( max_results < 0 ){
@@ -3082,10 +3124,10 @@ SubscriptionManagerUI
 				String.valueOf( subs.isAutoDownloadSupported()),
 				String.valueOf( history.getDownloadNetworks() != null ),
 				(check_freq==Integer.MAX_VALUE?"":(String.valueOf( history.getCheckFrequencyMins() + " " + MessageText.getString( "ConfigView.text.minutes")))),
-				df.format(new Date( history.getLastScanTime())),
-				( last_new_result==0?"":df.format(new Date( last_new_result ))),
-				( next_scan == Long.MAX_VALUE?"":df.format(new Date( next_scan ))),
-				(last_error.length()==0?MessageText.getString("label.none"):last_error),
+				DisplayFormatters.formatDateYMDHM( history.getLastScanTime()),
+				( last_new_result==0?"":DisplayFormatters.formatDateYMDHM( last_new_result )),
+				( next_scan == Long.MAX_VALUE?"":DisplayFormatters.formatDateYMDHM( next_scan )),
+				(last_error.length()==0?MessageText.getString("label.none"):( DisplayFormatters.formatDateYMDHM(history.getLastErrorTime())+ ": " +last_error)),
 				String.valueOf( history.getNumRead()),
 				String.valueOf( history.getNumUnread()),
 				max_results_str,
@@ -3218,17 +3260,21 @@ SubscriptionManagerUI
 
 				if (!input.isEmpty()) {
 
-					try {
-						WebEngine web_engine1 = (WebEngine) sub.getEngine();
-
-						web_engine1.setSearchUrl(input);
-
-						sub.cloneWithNewEngine(web_engine1);
-
-					} catch (Throwable e) {
-
-						Debug.out(e);
-					}
+					Utils.getOffOfSWTThread(()->{
+						try {
+							WebEngine web_engine1 = (WebEngine)sub.getEngine();
+	
+							web_engine1 = web_engine1.getClone();
+														
+							web_engine1.setSearchUrl( input );
+	
+							sub.cloneWithNewEngine( web_engine1 );
+	
+						} catch (Throwable e) {
+	
+							Debug.out(e);
+						}
+					});
 				}
 			});
 		} catch (Throwable e) {
@@ -3561,6 +3607,13 @@ SubscriptionManagerUI
 			title = _title;
 		}
 
+		@Override
+		public boolean 
+		builderNotRequired()
+		{
+			return( true );	// suppress warning about builder possibly being lost
+		}
+		
 		public String
 		getTitle()
 		{
@@ -3624,7 +3677,7 @@ SubscriptionManagerUI
 		      case UISWTViewEvent.TYPE_DATASOURCE_CHANGED:
 		        break;
 
-		      case UISWTViewEvent.TYPE_FOCUSGAINED:
+		      case UISWTViewEvent.TYPE_SHOWN:
 		      	break;
 
 		      case UISWTViewEvent.TYPE_REFRESH:

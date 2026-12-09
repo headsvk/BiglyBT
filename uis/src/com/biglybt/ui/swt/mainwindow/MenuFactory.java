@@ -503,7 +503,7 @@ public class MenuFactory
 			public void handleEvent(Event event) {
 				MultipleDocumentInterface mdi = UIFunctionsManager.getUIFunctions().getMDI();
 				if (mdi != null) {
-					MdiEntry currentEntry = mdi.getCurrentEntry();
+					MdiEntry currentEntry = mdi.getMenuEntry( false );
 					if (currentEntry != null && currentEntry.isCloseable()) {
 						mdi.closeEntry(currentEntry,true);
 					}
@@ -515,7 +515,7 @@ public class MenuFactory
 			public void menuShown(MenuEvent e) {
 				MultipleDocumentInterface mdi = UIFunctionsManager.getUIFunctions().getMDI();
 				if (mdi != null) {
-					MdiEntry currentEntry = mdi.getCurrentEntry();
+					MdiEntry currentEntry = mdi.getMenuEntry( false );
 					if (currentEntry != null && currentEntry.isCloseable()) {
 						menuItem.setEnabled(true);
 						return;
@@ -539,7 +539,7 @@ public class MenuFactory
 					public void handleEvent(Event e) {
 						MultipleDocumentInterface mdi = UIFunctionsManager.getUIFunctions().getMDI();
 						if (mdi != null) {
-							MdiEntry currentEntry = mdi.getCurrentEntry();
+							MdiEntry currentEntry = mdi.getMenuEntry( false );
 							if (currentEntry != null && currentEntry.isCloseable()) {
 								mdi.closeEntry(currentEntry,true);
 							}
@@ -554,7 +554,7 @@ public class MenuFactory
 					if (!item.isDisposed() && !event.widget.isDisposed()) {
 						MultipleDocumentInterface mdi = UIFunctionsManager.getUIFunctions().getMDI();
 						if (mdi != null) {
-							MdiEntry currentEntry = mdi.getCurrentEntry();
+							MdiEntry currentEntry = mdi.getMenuEntry( false );
 							if (currentEntry != null && currentEntry.isCloseable()) {
 								item.setEnabled(true);
 								return;
@@ -1396,7 +1396,11 @@ public class MenuFactory
 				BufferedInputStream bis = new BufferedInputStream( new FileInputStream( str ));
 
 				try{
-					Map map = BDecoder.decode( bis );
+					BDecoder decoder = new BDecoder();
+					
+			    	decoder.setForceUTF8Keys( true );
+			    	
+					Map map = decoder.decodeStream( bis );
 
 					if ( map == null ){
 
@@ -1512,7 +1516,11 @@ public class MenuFactory
 								}
 
 								try{
-									byte[] bytes = BEncoder.encode( map );
+									BEncoder encoder = new BEncoder();
+									
+									encoder.setForceUTF8Keys( true );
+									
+									byte[] bytes = encoder.encodeMap( map );
 
 									FileUtil.writeBytesAsFile( str2, bytes );
 
@@ -1771,6 +1779,23 @@ public class MenuFactory
 							.append(NL);
 					}
 
+					byte[][] pieces = torrent.getPieces();
+					
+					content.append( "Pieces: " + pieces.length + ", size=" + torrent.getPieceLength() + NL );
+					
+					for ( int i=0; i<pieces.length;i++){
+						
+						if ( i < 32 ){
+							
+							content.append( "\t" + ByteFormatter.nicePrint( pieces[i] ) + NL );
+							
+						}else{
+							
+							content.append( "\t..." +NL );
+							
+							break;
+						}
+					}
 				}catch( Throwable e ){
 
 					content.append( Debug.getNestedExceptionMessage( e ));
@@ -2539,12 +2564,16 @@ public class MenuFactory
 													for ( String e: errors ){
 														
 														str += (str.isEmpty()?"":"\n\n") + e;
-													}
-														
+													}								
+
 													MessageBoxShell mb = new MessageBoxShell(
 															SWT.ICON_ERROR | SWT.OK,
 															"window.update.failed", new String[]{ str });
 
+													mb.setUseTextBox( true );
+													
+													mb.setSize( 400,  -1, -1, 600 );
+													
 													mb.open(null);												
 												}
 											}

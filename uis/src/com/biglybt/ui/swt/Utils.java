@@ -51,13 +51,15 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.*;
-import org.eclipse.swt.internal.DPIUtil;
 import org.eclipse.swt.layout.*;
 import org.eclipse.swt.program.Program;
 import org.eclipse.swt.widgets.*;
 
 import com.biglybt.core.Core;
 import com.biglybt.core.CoreFactory;
+import com.biglybt.core.CoreOperation;
+import com.biglybt.core.CoreOperationTask;
+import com.biglybt.core.CoreOperationTask.ProgressCallback;
 import com.biglybt.core.config.COConfigurationManager;
 import com.biglybt.core.config.ParameterListener;
 import com.biglybt.core.disk.DiskManagerFileInfo;
@@ -69,7 +71,6 @@ import com.biglybt.core.logging.LogIDs;
 import com.biglybt.core.logging.Logger;
 import com.biglybt.core.speedmanager.SpeedLimitHandler;
 import com.biglybt.core.torrent.PlatformTorrentUtils;
-import com.biglybt.core.torrent.impl.TorrentOpenFileOptions;
 import com.biglybt.core.util.*;
 import com.biglybt.pifimpl.local.PluginCoreUtils;
 import com.biglybt.platform.PlatformManager;
@@ -88,6 +89,7 @@ import com.biglybt.ui.swt.mainwindow.SWTThread;
 import com.biglybt.ui.swt.mainwindow.TorrentOpener;
 import com.biglybt.ui.swt.pif.UISWTStatusEntry;
 import com.biglybt.ui.swt.pifimpl.UISWTGraphicImpl;
+import com.biglybt.ui.swt.shells.GCStringPrinter;
 import com.biglybt.ui.swt.shells.MessageBoxShell;
 import com.biglybt.ui.swt.systray.TrayItemDelegate;
 import com.biglybt.ui.swt.utils.ColorCache;
@@ -110,20 +112,51 @@ import com.biglybt.pif.utils.PooledByteBuffer;
  */
 public class Utils
 {
-	static final boolean hasDPIUtils;
+	static final Method		method_DPIUTIL_getDeviceZoom;
+	static final Method		method_DPIUTIL_getNativeDeviceZoom;
 	
 	static {
 			// osx 10.7 only runs on older swt and that doesn't have DPIUtil
 		
-		boolean ok = false;
-		try {
-			DPIUtil.getDeviceZoom();
-			
-			ok = true;
+		Method	m1	= null;
+		Method	m2	= null;
+		
+		try{
+			try{
+				Class<?> claDPIUtil = Class.forName("org.eclipse.swt.internal.DPIUtil");
+				
+				try{
+					m1 = claDPIUtil.getMethod( "getDeviceZoom" );
+					
+				}catch( Throwable e ){
+					
+					if ( Constants.IS_CVS_VERSION ){
+						
+						Debug.out( "DPIUtil::getDeviceZoom unavailable" );
+					}
+				}
+				
+				if ( SWT.getVersion() >= 4968 ){
+					
+					try{
+						m2 = claDPIUtil.getMethod( "getNativeDeviceZoom" );
+						
+					}catch( Throwable e ){
+						
+						if ( Constants.IS_CVS_VERSION ){
+							
+							Debug.out( "DPIUtil::getNativeDeviceZoom unavailable" );
+						}
+					}
+				}
+				
+			}catch( Throwable e ){
+			}
 		}catch( Throwable e ) {
-			
 		}
-		hasDPIUtils = ok;
+				
+		method_DPIUTIL_getDeviceZoom		= m1;
+		method_DPIUTIL_getNativeDeviceZoom	= m2;
 	}
 	
 	public static final String GOOD_STRING = "(/|,jI~`gy";
@@ -151,6 +184,8 @@ public class Utils
 	public static final int SCT_NONE				= 0;
 	public static final int SCT_BUBBLE_TEXT_BOX		= 1;
 	public static final int SCT_MENU_ITEM			= 2;
+	
+	public static final int SLOW_OPERATION_TIMEOUT_MS	= 250;
 	
 	/**
 	 * Debug/Diagnose SWT exec calls.  Provides useful information like how
@@ -544,7 +579,7 @@ public class Utils
 			
 		}catch( Throwable e ){
 			
-			e.printStackTrace();
+			//e.printStackTrace();
 		}
 	}
 
@@ -579,13 +614,13 @@ public class Utils
 				
 				Color def = (Color)control.getData( "utils:skinned-fg" );
 								
-				control.setForeground( def );
+				updateForeground( control, def );
 
 			}else{
 			
 				control.setData( "utils:skinned-fg-forced", true );
 				
-				control.setForeground( color );
+				updateForeground( control, color );
 			}
 						
 		}else{
@@ -594,12 +629,25 @@ public class Utils
 			
 			if ( def != null ){
 				
-				control.setForeground( color==null?def:color );
-				
+				updateForeground(control, color==null?def:color );
 			}else{
 				
-				control.setForeground( color );
+				updateForeground( control, color );
 			}
+		}
+	}
+	
+	private static void
+	updateForeground(
+		Control		control,
+		Color		color )
+	{
+		Color existing = control.getForeground();
+				
+		if (	( color != existing ) &&
+				( color == null || existing == null || !existing.equals(color ))){
+		
+			control.setForeground( color );
 		}
 	}
 	
@@ -656,6 +704,20 @@ public class Utils
 		}
 	}
 	
+	private static void
+	updateBackground(
+		Control		control,
+		Color		color )
+	{
+		Color existing = control.getBackground();
+				
+		if (	( color != existing ) &&
+				( color == null || existing == null || !existing.equals(color ))){
+		
+			control.setBackground(color);
+		}
+	}
+	
 	public static void
 	setSkinnedBackground(
 		Control		control,
@@ -680,13 +742,13 @@ public class Utils
 				
 				Color def = (Color)control.getData( "utils:skinned-bg" );
 								
-				control.setBackground( def );
+				updateBackground( control, def );
 	
 			}else{
 			
 				control.setData( "utils:skinned-bg-forced", true );
 				
-				control.setBackground( color );
+				updateBackground( control, color );
 			}			
 		}else{
 			
@@ -694,11 +756,11 @@ public class Utils
 			
 			if ( def != null ){
 				
-				control.setBackground( color==null?def:color );
+				updateBackground( control, color==null?def:color );
 				
 			}else{
 				
-				control.setBackground( color );
+				updateBackground( control, color );
 			}
 		}
 	}
@@ -708,7 +770,7 @@ public class Utils
 		Control		control,
 		Control		from )
 	{
-		control.setBackground( from.getBackground());
+		updateBackground( control, from.getBackground());
 		
 		control.setData( "utils:skinned-bg-forced", from.getData( "utils:skinned-bg-forced" ));
 	}
@@ -904,11 +966,23 @@ public class Utils
 		}
 	}
 	
+	public static Color
+	getLinkForegroundColor()
+	{
+		if ( isDarkAppearanceNativeWindows()){
+		
+			return( Colors.blues[Colors.FADED_DARKEST] );
+		}
+		
+		
+		return( Colors.getSystemColor( display,SWT.COLOR_LINK_FOREGROUND ));
+	}
+	
 	public static void
 	setLinkForeground(
 		Control		label )
 	{
-		Utils.setSkinnedForeground( label, Colors.getSystemColor( label.getDisplay(), SWT.COLOR_LINK_FOREGROUND), true );
+		Utils.setSkinnedForeground( label, getLinkForegroundColor(), true );
 	}
 	public static int
 	getDragDetectModifiers()
@@ -944,13 +1018,38 @@ public class Utils
 	public static int
 	getDeviceZoom()
 	{
-		if ( hasDPIUtils ) {
-			return( DPIUtil.getDeviceZoom());
+		if ( method_DPIUTIL_getDeviceZoom != null ){
+			
+			try{
+		
+				Integer res = (Integer)method_DPIUTIL_getDeviceZoom.invoke( null );
+				
+				return( res );
+				
+			}catch( Throwable e ){
+			}
 		}
 		
 		return( 100 );
 	}
 	
+	public static int
+	getNativeDeviceZoom()
+	{
+		if ( method_DPIUTIL_getNativeDeviceZoom != null ){
+			
+			try{
+		
+				Integer res = (Integer)method_DPIUTIL_getNativeDeviceZoom.invoke( null );
+				
+				return( res );
+				
+			}catch( Throwable e ){
+			}
+		}
+		
+		return( 100 );
+	}
 	public static void
 	setUIVisible(
 		boolean	visible )
@@ -1084,15 +1183,25 @@ public class Utils
 		if (disposeList == null) {
 			return;
 		}
-		for (int i = 0; i < disposeList.length; i++) {
-			try {
-  			Object o = disposeList[i];
-  			if (o instanceof Widget && !((Widget) o).isDisposed())
-  				((Widget) o).dispose();
-  			else if ((o instanceof Resource) && !((Resource) o).isDisposed()) {
-  				((Resource) o).dispose();
-  			}
-			} catch (Exception e) {
+		for ( Object o: disposeList ){
+			if ( o == null ){
+				continue;
+			}
+			try{
+				if (o instanceof Widget){
+					Widget w = (Widget)o;
+					if ( !w.isDisposed()){
+						w.dispose();
+					}
+				}else if ( o instanceof Resource){
+					Resource r = (Resource)o;
+					if ( !r.isDisposed()){
+						r.dispose();
+					}
+				}else{
+					Debug.out( "No dispose action for " + o.getClass());
+				}
+			}catch (Exception e) {
 				Debug.out("Warning: Disposal failed "
 						+ Debug.getCompressedStackTrace(e, 0, -1, true));
 			}
@@ -4502,8 +4611,16 @@ public class Utils
 	makeButtonsEqualWidth(
 		List<Button>	buttons )
 	{
-		int width = 75;
-
+		makeButtonsEqualWidth( buttons, 75 );
+	}
+	
+	public static void
+	makeButtonsEqualWidth(
+		List<Button>	buttons,
+		int				min )
+	{
+		int width = min;
+		
 		for ( Button button: buttons ){
 
 			if ( button != null ){
@@ -4565,7 +4682,7 @@ public class Utils
 	private static Map truncatedTextCache = new HashMap();
 
 	public static final String THREAD_NAME_OFFSWT = "GetOffSWT";
-	private static ThreadPool tp = new ThreadPool(THREAD_NAME_OFFSWT, 10, true);
+	private static ThreadPool<AERunnable> tp = new ThreadPool<>(THREAD_NAME_OFFSWT, 10, true);
 
 	static{
 		if ( Constants.isCVSVersion()){
@@ -4679,18 +4796,39 @@ public class Utils
 	}
 
 	public static void getOffOfSWTThread(Runnable runnable) {
-		AERunnable r = (runnable instanceof AERunnable) ? (AERunnable) runnable : new AERunnable() {
-			@Override
-			public void runSupport() {
-				runnable.run();
+
+		if ( isSWTThread()){
+			if ( AEThreadVirtual.areBasicVirtualThreadsAvailable()){
+				
+				new AEThreadVirtual( THREAD_NAME_OFFSWT ).start( runnable );
+			}else{
+				AERunnable r = (runnable instanceof AERunnable) ? (AERunnable) runnable : new AERunnable() {
+					@Override
+					public void runSupport() {
+						runnable.run();
+					}
+				};
+				tp.run(r);
 			}
-		};
-		tp.run(r);
+		}else{
+			runnable.run();
+		}
 	}
 
 	// Needed because plugins use it (VPNHelper)
-	public static void getOffOfSWTThread(AERunnable runnable) {
-		tp.run(runnable);
+	
+	public static void 
+	getOffOfSWTThread(
+		AERunnable runnable) 
+	{
+		if ( AEThreadVirtual.areBasicVirtualThreadsAvailable()){
+		
+			new AEThreadVirtual( THREAD_NAME_OFFSWT ).start( runnable );
+			
+		}else{
+			
+			tp.run(runnable);
+		}
 	}
 
 	/**
@@ -4724,7 +4862,80 @@ public class Utils
 		return false;
 	}
 
-
+	public static void
+	runWhenCoreOperationsIdle(
+		Core		core,
+		Runnable 	r )
+	{
+		  getOffOfSWTThread(()->{
+			  
+			  try{
+				  long start = SystemTime.getMonotonousTime();
+				  
+				  boolean waiting = true;
+						  
+				  while( waiting && ( SystemTime.getMonotonousTime() - start <= 60*1000 )){			  
+					  
+					  waiting = false;
+					
+					  List<CoreOperation> ops = core.getOperations();
+		
+					  for ( CoreOperation op: ops ){
+			
+						  if ( op.isRemoved()){
+			
+							  continue;
+						  }
+			
+						  int type = op.getOperationType();
+			
+						  if (	type == CoreOperation.OP_DOWNLOAD_CHECKING ||
+								type == CoreOperation.OP_DOWNLOAD_COPY ||
+								type == CoreOperation.OP_DOWNLOAD_EXPORT ||
+								type == CoreOperation.OP_FILE_MOVE ){
+			
+							  CoreOperationTask task = op.getTask();
+			
+							  if ( task != null ){
+			
+								  ProgressCallback cb = task.getProgressCallback();
+			
+								  if ( cb != null ){
+			
+									  int state = cb.getTaskState();
+			
+									  if ( state == ProgressCallback.ST_CANCEL ){
+			
+										  continue;
+									  }
+								  }
+							  }
+							  
+							  waiting = true;
+							  
+							  break;
+						  }
+					  }
+					  
+					  if ( waiting ){
+						  
+						  try{
+							  Thread.sleep(250);
+							  
+						  }catch( Throwable e ){
+						  }
+					  }
+				  }
+			  
+			  }catch( Throwable e ){
+				  
+				  Debug.out( e );
+			  }
+			  
+			  r.run();
+		  });
+	}
+	
 	public static BrowserWrapper
 	createSafeBrowser(
 		Composite parent, int style)
@@ -6636,7 +6847,7 @@ public class Utils
 				
 				range.start 		= result.length();
 				range.length		= t.length();
-				range.foreground	= text.getDisplay().getSystemColor(SWT.COLOR_LINK_FOREGROUND);
+				range.foreground	= getLinkForegroundColor();
 				range.data			= url;
 				
 				ranges.add( range );
@@ -6785,7 +6996,7 @@ public class Utils
 						if (!isMouseDown) {
 							return;
 						}
-						if (e.widget instanceof Control) {
+						if (e.widget instanceof Control && !e.widget.isDisposed()) {
 							Point size = ((Control) e.widget).getSize();
 							Rectangle bounds = new Rectangle(0, 0, size.x, size.y);
 							
@@ -7138,6 +7349,51 @@ public class Utils
 		terminated();
 	}
 	
+	public static void
+	setFilterPathWithTimeout(
+		FileDialog	dialog,
+		String		path )
+	{
+		try{
+			if ( path != null ){
+			
+				path = FileUtil.getCanonicalPathWithTimeout( FileUtil.newFile( path ), 20*1000 );
+			}
+			
+			dialog.setFilterPath( path );
+			
+		}catch( Throwable e ){
+			
+			Debug.out( "Failed to set filter path '" + path + "'" );
+		}
+	}
+	
+	public static void
+	setFilterPathWithTimeout(
+		DirectoryDialog	dialog,
+		String			path )
+	{
+		try{
+			if ( path != null ){
+			
+				path = FileUtil.getCanonicalPathWithTimeout( FileUtil.newFile( path ), 20*1000 );
+			}
+			
+			dialog.setFilterPath( path );
+			
+		}catch( Throwable e ){
+			
+			Debug.out( "Failed to set filter path '" + path + "'" );
+		}
+	}
+	
+	public static boolean
+	isFileResponding(
+		File		file )
+	{
+		return( FileUtil.isResponding(file, SLOW_OPERATION_TIMEOUT_MS ));
+	}
+	
 	public static boolean
 	fileExistsWithTimeout(
 		String		path )
@@ -7149,28 +7405,28 @@ public class Utils
 	fileExistsWithTimeout(
 		File		file )
 	{
-		return( FileUtil.existsWithTimeout( file, 250 ));
+		return( FileUtil.existsWithTimeout( file, SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static boolean
 	isDirectoryWithTimeout(
 		File		dir )
 	{
-		return( FileUtil.isDirectoryWithTimeout( dir, 250 ));
+		return( FileUtil.isDirectoryWithTimeout( dir, SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static boolean
 	canReadFileWithTimeout(
 		File		dir )
 	{
-		return( FileUtil.canReadWithTimeout( dir, 250 ));
+		return( FileUtil.canReadWithTimeout( dir, SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static long
 	fileLengthWithTimeout(
 		File		file )
 	{
-		return( FileUtil.lengthWithTimeout( file, 250 ));
+		return( FileUtil.lengthWithTimeout( file, SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static String
@@ -7179,13 +7435,13 @@ public class Utils
 	
 		throws IOException
 	{
-		return( FileUtil.getCanonicalPathWithTimeout( file, 250 ));
+		return( FileUtil.getCanonicalPathWithTimeout( file, SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static File[]
 	listFileRootsWithTimeout()
 	{
-		return( FileUtil.listRootsWithTimeout( 250 ));
+		return( FileUtil.listRootsWithTimeout( SLOW_OPERATION_TIMEOUT_MS ));
 	}
 	
 	public static void
@@ -7193,6 +7449,18 @@ public class Utils
 		String				title_resource,
 		String				text_resource,
 		Integer				def,
+		Consumer<Integer>	cons )
+	{
+		numberPrompt( title_resource, text_resource, def, Integer.MIN_VALUE, Integer.MAX_VALUE, cons );
+	}
+	
+	public static void
+	numberPrompt(
+		String				title_resource,
+		String				text_resource,
+		Integer				def,
+		int					min,
+		int					max,
 		Consumer<Integer>	cons )
 	{
 		SimpleTextEntryWindow entryWindow = new SimpleTextEntryWindow( title_resource, text_resource );
@@ -7225,6 +7493,8 @@ public class Utils
 					try{
 						int num = Integer.valueOf(sReturn).intValue();
 						
+						num = Math.max(min, Math.min(max, num));
+						
 						cons.accept( num );
 						
 					}catch ( Throwable e ){
@@ -7238,5 +7508,98 @@ public class Utils
 					}
 				}
 			});
+	}
+	
+		/**
+		 * Test if characters are displayable. Both should be different and equally likely to
+		 * display within the font (e.g. in same unicode block)
+		 * If they both render to the same thing then it is assumed that neither can be displayed...
+		 */
+	
+	public static boolean
+	canDisplayCharacters(
+		Font		font,
+		char		character1,
+		char		character2 )
+	{
+		String str1	= String.valueOf( character1 );
+		String str2	= String.valueOf( character2 );
+		
+		Image newImage1 = null;
+		Image newImage2 = null;
+
+		GC gc1 = null;
+		GC gc2 = null;
+		
+		try{
+			newImage1 = new Image(Utils.getDisplay(),100,100);
+			newImage2 = new Image(Utils.getDisplay(),100,100);
+			
+			gc1 = new GC(newImage1);
+			gc2 = new GC(newImage2);
+			
+			gc1.setFont(font);
+			gc2.setFont(font);
+			
+			Point p1 = GCStringPrinter.stringExtent(gc1,str1);
+			Point p2 = GCStringPrinter.stringExtent(gc2,str2);
+			
+			boolean same = p1.equals(p2);
+			
+			if ( same ){
+				
+				Rectangle rect = new Rectangle( 0, 0, p1.x + 10, p1.y + 10 );
+				
+				GCStringPrinter.printString( gc1, str1, rect);
+				GCStringPrinter.printString( gc2, str2, rect );
+			
+				gc1.dispose();
+				
+				gc1 = null;
+				
+				gc2.dispose();
+				
+				gc2 = null;
+
+				ImageData id1 = newImage1.getImageData();
+				ImageData id2 = newImage2.getImageData();
+				
+				for ( int x=0; x<p1.x && same ; x++ ){
+					
+					for ( int y=0; y<p1.y; y++ ){
+
+						if ( id1.getPixel( x, y ) != id2.getPixel( x, y )){
+							
+							same = false;
+							
+							break;
+						}
+					}
+				}
+			}
+				
+			return( !same );
+			
+		}catch( Throwable e ){
+		
+			Debug.out( e );
+			
+			return( false );
+			
+		}finally{
+			
+			if ( gc1 != null){
+				gc1.dispose();
+			}
+			if ( gc2 != null){
+				gc2.dispose();
+			}
+			if ( newImage1 != null){
+				newImage1.dispose();
+			}
+			if ( newImage2 != null){
+				newImage2.dispose();
+			}
+		}
 	}
 }

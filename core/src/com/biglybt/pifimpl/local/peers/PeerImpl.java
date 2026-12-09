@@ -109,6 +109,11 @@ PeerImpl
   public Message[] getSupportedMessages() {
     com.biglybt.core.peermanager.messaging.Message[] core_msgs = delegate.getSupportedMessages();
 
+    if ( core_msgs == null ){
+    	
+    	return( null );	// peer doesn't support messaging or isn't yet fully connected
+    }
+    
     Message[] plug_msgs = new Message[ core_msgs.length ];
 
     for( int i=0; i < core_msgs.length; i++ ) {
@@ -249,13 +254,13 @@ PeerImpl
 	@Override
 	public boolean isInterested()
 	{
-		return( delegate.isInteresting());
+		return( delegate.isInterested());
 	}
 
 	@Override
 	public boolean isInteresting()
 	{
-		return( delegate.isInterested());
+		return( delegate.isInteresting());
 	}
 
 	@Override
@@ -569,17 +574,17 @@ PeerImpl
 	}
 
 	@Override
-	public int
+	public long
 	readBytes(
-		int	max )
+		long	max )
 	{
 		throw( new RuntimeException( "not supported"));
 	}
 
 	@Override
-	public int
+	public long
 	writeBytes(
-		int	max )
+		long	max )
 	{
 		throw( new RuntimeException( "not supported"));
 	}

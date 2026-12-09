@@ -78,6 +78,8 @@ Result
 	public abstract String getUID();
 	public abstract String getHash();
 
+	public abstract String getDescription();
+	
 	protected
 	Result(
 		Engine		_engine )
@@ -266,7 +268,7 @@ Result
 			seed_total = 10*super_seeds + new Random().nextInt(10);
 		}
 
-		if ( seeds > 0 ){
+		if ( seeds >= 0 ){
 
 			if ( seed_total == -1 ){
 

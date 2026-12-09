@@ -1793,6 +1793,144 @@ public class ManagerUtils {
 
     return( true );
   }
+  
+  public static boolean
+  canForceRecheck(
+		DownloadManager		dm )
+  {
+	 if ( dm.canForceRecheck()){
+		 
+		 return( true );
+	 }
+		
+	 int state = dm.getState();
+		 
+	 if ( state == DownloadManager.STATE_SEEDING || state == DownloadManager.STATE_DOWNLOADING ){
+			 
+		 return( true );
+		 
+	 }else{
+		 
+		 return( false );
+	 }
+	 
+  }
+  
+	public static void
+	forceRecheck(
+		DownloadManager	dm )
+	{
+			// changed this so that if it is in an error state then we'll restart it after 
+			// the recheck completes rather than leaving it stopped
+		
+		int state = dm.getState();
+
+		if ( state != DownloadManager.STATE_ERROR && dm.canForceRecheck()){
+
+			asyncRecheck( dm );
+
+			return;
+		}
+
+
+		if (	state == DownloadManager.STATE_ERROR || 
+				state == DownloadManager.STATE_SEEDING || state == DownloadManager.STATE_DOWNLOADING ){
+
+			DownloadManagerListener[] listener = { null };
+
+			boolean was_force_start = dm.isForceStart();
+			
+			synchronized( listener ){
+				
+				listener[0] = 
+					new DownloadManagerAdapter()
+					{
+						long	start_time	= SystemTime.getMonotonousTime();
+						
+						boolean waiting_for_stop		= true;
+						boolean waiting_for_checking	= true;
+		
+						boolean	done = false;
+						
+						public void 
+						stateChanged(
+							DownloadManager 	manager, 
+							int 				state )
+						{
+							try{
+								if ( done ){
+								
+									return;
+								}
+							
+								if ( waiting_for_stop ){
+			
+									if ( state == DownloadManager.STATE_STOPPED ){
+			
+										waiting_for_stop = false;
+			
+										asyncRecheck( dm );
+										
+									}else if ( state == DownloadManager.STATE_STOPPING){
+										
+									}else{
+										
+										if ( SystemTime.getMonotonousTime() - start_time > 30*1000 ){
+										
+											Debug.out( "Abandoning recheck, download hasn't stopped" );
+											
+											done = true;
+										}
+									}
+								}else{
+			
+									if ( state == DownloadManager.STATE_CHECKING ){
+			
+										waiting_for_checking = false;
+										
+									}else{
+			
+										if (	state == DownloadManager.STATE_STOPPED &&
+												!waiting_for_checking ){
+			
+											done = true;
+											
+											if ( was_force_start ){
+											
+												asyncForceStart( dm );
+												
+											}else{
+											
+												asyncQueue( dm );
+											}
+											
+										}else if (	state == DownloadManager.STATE_DOWNLOADING || 
+													state == DownloadManager.STATE_SEEDING ||
+													state == DownloadManager.STATE_ERROR ){
+											
+											done = true;
+										}		
+									}
+								}
+							}finally{
+									
+								if ( done ){
+									
+									synchronized( listener ){
+									
+										dm.removeListener( listener[0] );
+									}
+								}
+							}
+						}
+					};
+			}
+
+			dm.addListener( listener[0] );
+
+			dm.stopIt( DownloadManager.STATE_STOPPED, false, false );
+		}
+	}
 
   /**
    * Host a DownloadManager on our Tracker.
@@ -2259,6 +2397,48 @@ public class ManagerUtils {
 		});
   	}
 
+ 	public static void
+	asyncRecheck(
+		final DownloadManager	dm )
+  	{
+    	async.dispatch(new AERunnable() {
+    		@Override
+		    public void
+			runSupport()
+    		{
+    			dm.forceRecheck();
+    		}
+		});
+  	}
+ 	
+	public static void
+	asyncQueue(
+		final DownloadManager	dm )
+  	{
+    	async.dispatch(new AERunnable() {
+    		@Override
+		    public void
+			runSupport()
+    		{
+    			dm.setStateQueued();
+    		}
+		});
+  	}
+ 	
+	public static void
+	asyncForceStart(
+		final DownloadManager	dm )
+  	{
+    	async.dispatch(new AERunnable() {
+    		@Override
+		    public void
+			runSupport()
+    		{
+    			dm.setForceStart( true );
+    		}
+		});
+  	}
+	
 	public static void asyncStartAll() {
 		CoreWaiterSWT.waitForCore(TriggerInThread.NEW_THREAD,
 				new CoreRunningListener() {
@@ -2989,6 +3169,73 @@ public class ManagerUtils {
 						});
 					
 					mi.setEnabled( selected.length > 0 );
+					
+					new MenuItem( menu, SWT.SEPARATOR );
+					
+					mi = new MenuItem( menu, SWT.PUSH );
+					
+					Messages.setLanguageText(mi, "wizard.multitracker.edit.text" );
+					
+					mi.addListener( SWT.Selection, (ev)->{
+						
+						String[] old_items = def_locs.getItems();
+						
+						String old_text = "";
+						
+						for ( String o: old_items ){
+							
+							old_text += o + "\n";
+						}
+
+						String f_old_text = old_text;
+						
+					   	TextViewerWindow viewer =
+					    		  new TextViewerWindow(
+					    				  shell,
+					    				  "dlg.finddatafiles.deflab",
+					    				  null,
+					    				  old_text, false, false );
+
+				    	  viewer.setEditable( true );
+
+				    	  viewer.addListener(
+								new TextViewerWindow.TextViewerWindowListener()
+								{
+									@Override
+									public void
+									closed()
+									{
+										if ( viewer.getOKPressed()){
+											
+									    	  String new_text = viewer.getText().trim();
+				
+									    	  if ( !f_old_text.trim().equals( new_text )){
+				
+									    		  String[] lines = new_text.split( "\n" );
+						
+									    		  List<String> temp = new ArrayList<>();
+									    		  
+									    		  for ( String line: lines ){
+				
+									    			  line = line.trim();
+				
+									    			  if ( line.length() > 0 ){
+				
+									    				  temp.add( line );
+									    			  }
+									    		  }
+				
+									    		  def_locs.setItems( temp.toArray( new String[ temp.size()]));
+									    		  
+									    		  COConfigurationManager.setParameter( "find.files.search.roots", temp );
+													
+									    		  state_changed.run();
+									    	  }
+										}
+									}
+								});
+					});
+							
 				}
 				public void menuHidden(MenuEvent arg0) {};
 			});
@@ -3259,6 +3506,15 @@ public class ManagerUtils {
 			public void
 			run()
 			{
+				SimpleDateFormat date_format = new SimpleDateFormat( "yyyy/MM/dd HH:mm:ss" );
+				
+				String action_str = mode==LOCATE_MODE_LINK?"Linked":(mode==LOCATE_MODE_COPY||mode==LOCATE_MODE_PIECE?"Copied":"Moved" );
+				
+				if ( test_only ){
+					
+					action_str = "Would have " + action_str.toLowerCase( Locale.US );
+				}
+
 				final int 		MAX_LINKS 		= DownloadManagerStateFactory.MAX_FILES_FOR_INCOMPLETE_AND_DND_LINKAGE;
 				final String 	LINK_LIMIT_MSG 	= "Link limit of " + MAX_LINKS + " exceeded. See Tools->Options->Files to increase this";
 
@@ -3559,7 +3815,7 @@ public class ManagerUtils {
 	
 							File dir = new File( root );
 	
-							logLine( viewer, indent, (bfm_start==log_details[0]?"":"\r\n") + new SimpleDateFormat().format( new Date()) +  ": Enumerating files in " + dir );
+							logLine( viewer, indent, (bfm_start==log_details[0]?"":"\r\n") + date_format.format( new Date()) +  ": Enumerating files in " + dir );
 	
 							file_count += buildFileMap( viewer, dir, file_map, log_details, quit );
 						}
@@ -3865,12 +4121,18 @@ public class ManagerUtils {
 
 										if ( pos < 0 ){
 
-											pos = 1-pos;
+											pos = (-pos) -1;
 										}
 
+										if ( pos >= files.length ){
+											
+											pos = files.length-1;
+										}
+										
 										long 	file_tolerance = tolerance*file_length/100;
 
 										long	lower_limit = file_length - file_tolerance;
+										long	upper_limit = file_length + file_tolerance;
 
 										int	index = pos;
 
@@ -3879,14 +4141,14 @@ public class ManagerUtils {
 										while( index >= 0 ){
 
 											long	l = file_lengths[index--];
-
+										
 											if ( l < lower_limit ){
 
 												break;
 
 											}else{
 
-												if ( l != file_length ){
+												if ( l != file_length && l < upper_limit ){
 
 													Set<File> x = file_map.get( l );
 
@@ -3909,8 +4171,6 @@ public class ManagerUtils {
 											}
 										}
 
-										long	upper_limit = file_length + file_tolerance;
-
 										index = pos+1;
 
 										while( index < file_lengths.length ){
@@ -3923,7 +4183,7 @@ public class ManagerUtils {
 
 											}else{
 
-												if ( l != file_length ){
+												if ( l != file_length && l > lower_limit ){
 
 													Set<File> x = file_map.get( l );
 
@@ -3971,7 +4231,9 @@ public class ManagerUtils {
 
 									if ( general_candidates != null ){
 
-										if ( general_candidates.size() > 0 ){
+										int initial_gc_size = general_candidates.size();
+										
+										if ( initial_gc_size > 0 ){
 
 											// remove any incomplete files from existing downloads
 
@@ -4043,7 +4305,18 @@ public class ManagerUtils {
 											}
 										}
 
-										if ( dm_candidates.size() > 0 ){
+										int dm_c_size = dm_candidates.size();
+										
+										if ( test_only && initial_gc_size > 0 && dm_c_size == 0 ){
+											
+											TOTorrentFile to_file = file.getTorrentFile();
+
+											logLine( 
+												viewer, file_indent,
+												to_file.getRelativePath() + " had " + initial_gc_size + " candidates but all have been ignored as incomplete/skipped");
+										}
+										
+										if ( dm_c_size > 0 ){
 
 											boolean	matched = false;
 
@@ -4051,17 +4324,7 @@ public class ManagerUtils {
 
 											TOTorrentFile to_file = file.getTorrentFile();
 
-											long	offset = 0;
-
-											for ( TOTorrentFile tf: to_files ){
-
-												if ( tf == to_file ){
-
-													break;
-												}
-
-												offset += tf.getLength();
-											}
+											long	offset = to_file.getOffsetInTorrent();
 
 											int	to_piece_number = to_file.getFirstPieceNumber();
 
@@ -4641,7 +4904,7 @@ public class ManagerUtils {
 									}
 								}
 	
-								logLine( viewer, dm_indent, "Matched=" + actions_established.size() + ", complete=" + already_complete + ", ignored as not selected for download=" + skipped + ", no candidates=" + no_candidates + ", remaining=" + unmatched_files.size() + " (total=" + files.length + ")");
+								logLine( viewer, dm_indent, "Phase 1: " + action_str + " " + actions_established.size() + ", complete=" + already_complete + ", ignored as not selected for download=" + skipped + ", no candidates=" + no_candidates + ", remaining=" + unmatched_files.size() + " (total=" + files.length + ")");
 			
 								if ( mode != LOCATE_MODE_PIECE && actions_established.size() > 0 && unmatched_files.size() > 0 ){
 		
@@ -4708,10 +4971,10 @@ public class ManagerUtils {
 		
 										int actions_ok = 0;
 		
+										int file_indent = dm_indent+1;
+
 										for ( Map.Entry<DiskManagerFileInfo,Set<String>> entry: unmatched_files.entrySet()){
-		
-											int file_indent = dm_indent+1;
-		
+				
 											synchronized( quit ){
 												if ( quit[0] ){
 													break;
@@ -5001,15 +5264,8 @@ public class ManagerUtils {
 												}
 											}
 										}
-		
-										String action_str = mode==LOCATE_MODE_LINK?"Linked":(mode==LOCATE_MODE_COPY||mode==LOCATE_MODE_PIECE?"Copied":"Moved" );
-		
-										if ( test_only ){
-											
-											action_str = "Would have " + action_str.toLowerCase( Locale.US );
-										}
-										
-										logLine( viewer, dm_indent, action_str + " " + actions_ok + " of " + unmatched_files.size());
+												
+										logLine( viewer, file_indent, "Phase 2: " + action_str + " " + actions_ok + " of " + unmatched_files.size());
 									}
 								}
 		
@@ -5044,16 +5300,18 @@ public class ManagerUtils {
 					
 					if ( test_only ){
 						
-						logLine( viewer, indent, new SimpleDateFormat().format( new Date()) +  ": Complete, " + downloads_modified + " downloads would have been updated" );
+						logLine( viewer, indent, date_format.format( new Date()) +  ": Complete, " + downloads_modified + " downloads would have been updated" );
 						
 					}else{
 						
-						logLine( viewer, indent, new SimpleDateFormat().format( new Date()) +  ": Complete, downloads updated=" + downloads_modified );
+						logLine( viewer, indent, date_format.format( new Date()) +  ": Complete, downloads updated=" + downloads_modified );
 					}
 
 				}catch( Throwable e ){
 
-					log( viewer, 0, "\r\n" + new SimpleDateFormat().format( new Date()) + ": Failed: " + Debug.getNestedExceptionMessage( e ) + "\r\n" );
+					Debug.out( e );
+					
+					log( viewer, 0, "\r\n" + date_format.format( new Date()) + ": Failed: " + Debug.getNestedExceptionMessage( e ) + "\r\n" );
 					
 				}finally{
 
@@ -5131,6 +5389,8 @@ public class ManagerUtils {
 			public void
 			run()
 			{
+				SimpleDateFormat date_format = new SimpleDateFormat( "yyyy/MM/dd HH:mm:ss" );
+
 				File[] results = new File[torrents.size()];
 
 				int[] result_count = {0};				
@@ -5457,7 +5717,9 @@ public class ManagerUtils {
 					}
 				}catch( Throwable e ){
 
-					log( viewer, 0, "\r\n" + new SimpleDateFormat().format( new Date()) + ": Failed: " + Debug.getNestedExceptionMessage( e ) + "\r\n" );
+					Debug.out( e );
+					
+					log( viewer, 0, "\r\n" + date_format.format( new Date()) + ": Failed: " + Debug.getNestedExceptionMessage( e ) + "\r\n" );
 					
 				}finally{
 
@@ -5759,6 +6021,136 @@ public class ManagerUtils {
 		}
 		
 		file_info.setSkipped( skipped );
+	}
+	
+	/**
+	 * Takes account of whether the download has ever been started and if not selects between normal/delete 
+	 * as opposed to normal/do-not-download
+	 * @param file_infos
+	 * @param skipped
+	 */
+	
+	public static void
+	setFilesSkipped(
+		List<DiskManagerFileInfo>	file_infos,
+		boolean						skipped )
+	{
+		Map<DownloadManager,List<DiskManagerFileInfo>> dm_map = new IdentityHashMap<>();
+		
+		for ( DiskManagerFileInfo file: file_infos ){
+			
+			DownloadManager dm = file.getDownloadManager();
+			
+			if ( dm == null ){
+				
+				continue;
+			}
+			
+			List<DiskManagerFileInfo> files = dm_map.get( dm );
+			
+			if ( files == null ){
+				
+				files = new ArrayList<>();
+				
+				dm_map.put( dm, files );
+			}
+			
+			files.add( file );
+		}
+		
+		for ( Map.Entry<DownloadManager,List<DiskManagerFileInfo>> entry: dm_map.entrySet()){
+			
+			DownloadManager				dm		= entry.getKey();
+			List<DiskManagerFileInfo>	files	= entry.getValue();
+			
+			DiskManagerFileInfoSet info_set = dm.getDiskManagerFileInfoSet();
+
+			if ( skipped ){
+				
+				if ( dm.getState() == DownloadManager.STATE_STOPPED ){
+					
+					if ( !dm.isDataAlreadyAllocated() && dm.getStats().getSecondsDownloading() <= 0 ){
+										
+						List<DiskManagerFileInfo>	change_compact			= new ArrayList<>( files.size());
+						List<DiskManagerFileInfo>	change_reorder_compact	= new ArrayList<>( files.size());
+						
+						for ( DiskManagerFileInfo file_info: files ){
+							
+							if ( !file_info.getFile( true ).exists()){
+								
+								int existing_storage_type = file_info.getStorageType();
+								
+								int compact_target;
+								
+								if ( existing_storage_type == DiskManagerFileInfo.ST_COMPACT || existing_storage_type == DiskManagerFileInfo.ST_LINEAR ){
+									
+									compact_target 		= DiskManagerFileInfo.ST_COMPACT;
+									
+								}else{
+									
+									compact_target 		= DiskManagerFileInfo.ST_REORDER_COMPACT;
+								}
+																
+								if ( existing_storage_type != compact_target ){
+									
+									if ( compact_target == DiskManagerFileInfo.ST_COMPACT ){
+										
+										change_compact.add( file_info );
+									
+									}else{
+										
+										change_reorder_compact.add( file_info );
+									}
+								}
+							}
+						}
+						
+						if ( !change_compact.isEmpty()){
+							
+							boolean[]	changed = new boolean[info_set.nbFiles()];
+							
+							for ( DiskManagerFileInfo file: change_compact ){
+										
+								changed[file.getIndex()]	= true;
+							}
+							
+							info_set.setStorageTypes( changed, DiskManagerFileInfo.ST_COMPACT );
+						}
+						
+						if ( !change_reorder_compact.isEmpty()){
+							
+							boolean[]	changed = new boolean[info_set.nbFiles()];
+							
+							for ( DiskManagerFileInfo file: change_reorder_compact ){
+										
+								changed[file.getIndex()]	= true;
+							}
+							
+							info_set.setStorageTypes( changed, DiskManagerFileInfo.ST_REORDER_COMPACT );
+						}
+					}
+				}
+			}
+			
+			boolean[]	changed = new boolean[info_set.nbFiles()];
+			
+			boolean has_changes = false;
+			
+			for ( DiskManagerFileInfo file_info: files ){
+
+				if ( file_info.isSkipped() != skipped ){
+					
+					changed[ file_info.getIndex() ] = true;
+					
+					has_changes = true;
+				}
+			}
+			
+			if ( has_changes ){
+			
+				info_set.setSkipped( changed, skipped );
+			}
+		}
 	}
 	
 	private static final Object LOW_RES_RECHECK_KEY = new Object();

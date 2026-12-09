@@ -23,7 +23,12 @@ import com.biglybt.core.diskmanager.file.impl.FMFileAccessController.FileAccesso
 
 import java.io.*;
 import java.net.URI;
+import java.nio.file.FileStore;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 @SuppressWarnings("MethodMayBeStatic")
@@ -75,9 +80,9 @@ public class FileHandler
 		return new FileInputStream(from_file);
 	}
 
-	public FileAccessor newFileAccessor(File file, String access_mode)
+	public FileAccessor newFileAccessor(File file, String access_mode, boolean explicit_sparse )
 			throws FileNotFoundException {
-		return new FileAccessorRAF(file, access_mode);
+		return new FileAccessorRAF(file, access_mode, explicit_sparse);
 	}
 
 	/**
@@ -178,13 +183,32 @@ public class FileHandler
 		// could use 
 		// return getRelativePath(_parent, _child) != null;
 		// except instead of canonise(..), it uses getCanonicalPathSafe(..)
-		File parent = FileUtil.canonise(_parent);
-		File child = FileUtil.canonise(_child);
+		
+		// canonicalising files is expensive as it hits the file system. so do an initial test
+		// on absolute paths - if this works then it is good enough, otherwise revert to more expensive test
+		
+		File parent = _parent.getAbsoluteFile();
+		File child = _child.getAbsoluteFile();
 		if (parent.equals(child)) {
 			return (FileUtil.areFilePathsIdentical(_parent, _child));
 		}
 		String parent_s = parent.getPath();
 		String child_s = child.getPath();
+		if (parent_s.charAt(parent_s.length() - 1) != File.separatorChar) {
+			parent_s += File.separatorChar;
+		}
+		if ( child_s.startsWith(parent_s)){
+			
+			return( true );
+		}
+		
+		parent = FileUtil.getCanonicalFile(_parent);
+		child = FileUtil.getCanonicalFile(_child);
+		if (parent.equals(child)) {
+			return (FileUtil.areFilePathsIdentical(_parent, _child));
+		}
+		parent_s = parent.getPath();
+		child_s = child.getPath();
 		if (parent_s.charAt(parent_s.length() - 1) != File.separatorChar) {
 			parent_s += File.separatorChar;
 		}
@@ -212,5 +236,22 @@ public class FileHandler
 		}
 
 		return( null );
+	}
+	
+	public List<Object>
+	getFileStores()
+	{
+		List<Object> result = new ArrayList<>();
+		
+		try{
+			Iterable<FileStore> it = FileSystems.getDefault().getFileStores();
+			
+			it.forEach(result::add);
+			
+		}catch( Throwable e ){
+			
+		}
+		
+		return( result );
 	}
 }

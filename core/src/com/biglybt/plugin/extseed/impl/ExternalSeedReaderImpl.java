@@ -123,7 +123,7 @@ ExternalSeedReaderImpl
 
 	private AESemaphore			rate_sem = new AESemaphore( "ExternalSeedReaderRequest" );
 	private int					rate_bytes_read;
-	private int					rate_bytes_permitted;
+	private long				rate_bytes_permitted;
 
 	private volatile CopyOnWriteSet<MutableInteger>		bad_pieces = new CopyOnWriteSet<>(true);
 
@@ -225,7 +225,7 @@ ExternalSeedReaderImpl
 	log(
 		String	str )
 	{
-		plugin.log( str );
+		plugin.log( torrent.getName() + ": " + getName() + ": " + str );
 	}
 
 	protected String
@@ -379,14 +379,14 @@ ExternalSeedReaderImpl
 
 				int	existing_peer_count = existing_peers.length;
 
-				int	global_limit	= TransferSpeedValidator.getGlobalDownloadRateLimitBytesPerSecond();
+				long	global_limit	= TransferSpeedValidator.getGlobalDownloadRateLimitBytesPerSecond();
 
 				if ( global_limit > 0 ){
 
 						// if we have a global limit in force and we are near it then no point in
 						// activating
 
-					int current_down = plugin.getGlobalDownloadRateBytesPerSec();
+					long current_down = plugin.getGlobalDownloadRateBytesPerSec();
 
 					if ( global_limit - current_down < 5*1024 ){
 
@@ -394,7 +394,7 @@ ExternalSeedReaderImpl
 					}
 				}
 
-				int	download_limit  = peer_manager.getDownloadRateLimitBytesPerSecond();
+				long	download_limit  = peer_manager.getDownloadRateLimitBytesPerSecond();
 
 				if ( global_limit > 0 && global_limit < download_limit ){
 
@@ -435,7 +435,7 @@ ExternalSeedReaderImpl
 
 					if ( peer_manager.getPendingPeers( getIP()).length == 0 ){
 
-						log( getName() + ": activating as transient seed and nothing blocking it" );
+						log( "activating as transient seed and nothing blocking it" );
 
 						return( true );
 					}
@@ -446,7 +446,7 @@ ExternalSeedReaderImpl
 
 			if ( !use_avail_to_activate ){
 
-				log( getName() + ": activating as availability-based activation disabled" );
+				log( "activating as availability-based activation disabled" );
 
 				return( true );
 			}
@@ -459,7 +459,7 @@ ExternalSeedReaderImpl
 
 					if ( availability < ws_min_availability){
 
-						log( getName() + ": activating as availability is poor (<" + ws_min_availability + ")" );
+						log( "activating as availability is poor (<" + ws_min_availability + ")" );
 
 						return( true );
 					}
@@ -471,7 +471,7 @@ ExternalSeedReaderImpl
 
 					if ( peer_manager.getStats().getDownloadAverage() < min_speed ){
 
-						log( getName() + ": activating as speed is slow (<" + DisplayFormatters.formatByteCountToKiBEtcPerSec( min_speed ) + ")" );
+						log( "activating as speed is slow (<" + DisplayFormatters.formatByteCountToKiBEtcPerSec( min_speed ) + ")" );
 
 						return( true );
 					}
@@ -486,14 +486,14 @@ ExternalSeedReaderImpl
 
 				if ( ar.getResponseType() == DownloadAnnounceResult.RT_ERROR ){
 
-					log( getName() + ": activating as tracker unavailable" );
+					log( "activating as tracker unavailable" );
 
 					return( true );
 				}
 
 				if ( ar.getSeedCount() == 0 ){
 
-					log( getName() + ": activating as no seeds" );
+					log( "activating as no seeds" );
 
 					return( true );
 				}
@@ -571,7 +571,7 @@ ExternalSeedReaderImpl
 
 			if ( deactivate ){
 
-				log( getName() + ": deactivating as " + reason );
+				log( "deactivating as " + reason );
 
 				return( true );
 			}
@@ -674,7 +674,7 @@ ExternalSeedReaderImpl
 	deactivate(
 		String	reason )
 	{
-		plugin.log( getName() + ": deactivating (" + reason  + ")" );
+		log( "deactivating (" + reason  + ")" );
 
 		checkActivation( null, null );
 	}
@@ -835,16 +835,16 @@ ExternalSeedReaderImpl
 		 */
 
 	@Override
-	public int
+	public long
 	readBytes(
-		int		max )
+		long		max )
 	{
 			// permission to read a bunch of bytes
 
 			// we're out of step here due to multiple threads so we have to report what
 			// has already happened and prepare for what will
 
-		int	res = 0;
+		long	res = 0;
 
 		synchronized( rate_sem ){
 
@@ -860,7 +860,7 @@ ExternalSeedReaderImpl
 				rate_bytes_read -= res;
 			}
 
-			int	rem = max - res;
+			long	rem = max - res;
 
 			if ( rem > rate_bytes_permitted ){
 
@@ -883,7 +883,7 @@ ExternalSeedReaderImpl
 		return( res );
 	}
 
-	public int
+	public long
 	getPermittedBytes()
 
 		throws ExternalSeedException
@@ -1160,7 +1160,7 @@ ExternalSeedReaderImpl
    	        	}
 
    	        	@Override
-	            public int
+	            public long
    	        	getPermittedBytes()
 
    	        		throws ExternalSeedException

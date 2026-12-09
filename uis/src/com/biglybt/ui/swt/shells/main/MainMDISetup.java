@@ -50,10 +50,10 @@ import com.biglybt.core.tracker.host.TRHostListener;
 import com.biglybt.core.tracker.host.TRHostTorrent;
 import com.biglybt.core.util.*;
 import com.biglybt.pifimpl.local.PluginInitializer;
+import com.biglybt.plugin.net.buddy.BuddyPlugin;
 import com.biglybt.plugin.net.buddy.BuddyPluginBeta;
 import com.biglybt.plugin.net.buddy.BuddyPluginBeta.ChatInstance;
 import com.biglybt.plugin.net.buddy.BuddyPluginUtils;
-import com.biglybt.plugin.net.buddy.swt.SBC_ChatOverview;
 import com.biglybt.ui.UIFunctions;
 import com.biglybt.ui.UIFunctionsManager;
 import com.biglybt.ui.common.viewtitleinfo.ViewTitleInfo;
@@ -67,6 +67,8 @@ import com.biglybt.ui.swt.mdi.MdiEntrySWT;
 import com.biglybt.ui.swt.mdi.MultipleDocumentInterfaceSWT;
 import com.biglybt.ui.swt.pif.UISWTViewEventListener;
 import com.biglybt.ui.swt.pifimpl.UISWTViewBuilderCore;
+import com.biglybt.ui.swt.plugin.net.buddy.swt.FriendsView;
+import com.biglybt.ui.swt.plugin.net.buddy.swt.SBC_ChatOverview;
 import com.biglybt.ui.swt.shells.MessageBoxShell;
 import com.biglybt.ui.swt.views.*;
 import com.biglybt.ui.swt.views.clientstats.ClientStatsView;
@@ -168,6 +170,8 @@ public class MainMDISetup
 		COConfigurationManager.addAndFireParameterListener(
 				"Beta Programme Enabled", configBetaEnabledListener);
 		
+		PluginInterface pi = PluginInitializer.getDefaultInterface();
+
 		// Note: We don't use ViewManagerSWT because it adds a menu item, and we
 		//       manually do that for StatsView and others
 		//		ViewManagerSWT vi = ViewManagerSWT.getInstance();
@@ -209,6 +213,37 @@ public class MainMDISetup
 			}
 			);
 
+		mdi.registerViewTitleInfoFactory(
+			SIDEBAR_SECTION_ALLPEERS,
+			(mdientry,ds)->{
+				PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
+
+				ViewTitleInfo title_info =
+					new ViewTitleInfo()
+					{
+						@Override
+						public Object
+						getTitleInfoProperty(
+							int propertyID)
+						{
+							if ( propertyID == TITLE_FACTORY_ID ){
+								
+								return( SIDEBAR_SECTION_ALLPEERS );
+								
+							}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+								
+								int[] counts = scheduler.getPeerCount();
+								
+								return( counts[0] + " | " + counts[1] );
+							}
+							
+							return( null );
+						}
+					};
+						
+					return( title_info );
+			});
+		
 		mdi.registerEntry(SIDEBAR_SECTION_ALLPEERS,
 				id -> {
 					UISWTViewBuilderCore builder = new UISWTViewBuilderCore(id, null,
@@ -219,28 +254,11 @@ public class MainMDISetup
 					MdiEntry entry = mdi.createEntry(builder, true);
 
 					PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
-
-					ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-										
-										int[] counts = scheduler.getPeerCount();
-										
-										return( counts[0] + " | " + counts[1] );
-									}
-									
-									return( null );
-								}
-							};
 							
-					entry.setViewTitleInfo( title_info );
+					ViewTitleInfo title_info  = mdi.createViewTitleInfo( SIDEBAR_SECTION_ALLPEERS, entry, null );
 
+					entry.setViewTitleInfo( title_info );
+					
 					entry.setImageLeftID("image.sidebar.allpeers");
 					
 					final TimerEventPeriodic	timer =
@@ -292,6 +310,54 @@ public class MainMDISetup
 				});
 
 		
+			// all pieces
+		
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_ALLPIECES,
+				(mdientry,ds)->{
+					ViewTitleInfo vti =	new ViewTitleInfo()
+						{
+							PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
+						
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
+
+									return( SIDEBAR_SECTION_ALLPIECES );
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+									
+									int[] counts = scheduler.getPieceCount();
+									
+									if ( mdientry instanceof MdiEntrySWT ){
+										
+										UISWTViewEventListener listener = ((MdiEntrySWT)mdientry).getEventListener();
+										
+										if ( listener instanceof PiecesViewBase ){
+											
+											int count = ((PiecesViewBase)listener).getUploadingPieceCount();
+											
+											if ( count >= 0 ){
+											
+												counts[1] = count;
+											}
+										}
+									}
+									
+									return( counts[0] + " | " + counts[1] );
+								}
+
+
+								return null;
+							}
+						};	
+						
+					return( vti );
+				});
+		
 		mdi.registerEntry(SIDEBAR_SECTION_ALLPIECES,
 				id -> {
 					UISWTViewBuilderCore builder = new UISWTViewBuilderCore(id, null, PiecesSuperView.class);
@@ -304,36 +370,7 @@ public class MainMDISetup
 
 					PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
 
-					ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-										
-										int[] counts = scheduler.getPieceCount();
-										
-										UISWTViewEventListener listener = entry.getEventListener();
-										
-										if ( listener instanceof PiecesViewBase ){
-											
-											int count = ((PiecesViewBase)listener).getUploadingPieceCount();
-											
-											if ( count >= 0 ){
-											
-												counts[1] = count;
-											}
-										}
-										
-										return( counts[0] + " | " + counts[1] );
-									}
-									
-									return( null );
-								}
-							};
+					ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_ALLPIECES, entry, null );
 							
 					entry.setViewTitleInfo( title_info );
 
@@ -398,6 +435,43 @@ public class MainMDISetup
 					return( entry );
 				});
 		
+			// all blocks
+		
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_ALLBLOCKS,
+				(mdientry,ds)->{
+					ViewTitleInfo vti =	new ViewTitleInfo()
+						{
+							PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
+						
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
+
+									return( SIDEBAR_SECTION_ALLBLOCKS );
+									
+								}else if ( propertyID == TITLE_TEXT ){
+									
+									return( MessageText.getString( "MainWindow.menu.view.allblocks" ));
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+									
+									int[] counts = scheduler.getPieceCount();
+									
+									return( "" + counts[0] );
+								}
+
+
+								return null;
+							}
+						};	
+						
+					return( vti );
+				});
+		
 		mdi.registerEntry(
 				SIDEBAR_SECTION_ALLBLOCKS,
 				id -> {
@@ -413,28 +487,7 @@ public class MainMDISetup
 
 					PeerControlScheduler scheduler = PeerControlSchedulerFactory.getSingleton(0);
 
-					ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_TEXT ){
-										
-										return( MessageText.getString( "MainWindow.menu.view.allblocks" ));
-										
-									}else if ( propertyID == TITLE_INDICATOR_TEXT ){
-										
-										int[] counts = scheduler.getPieceCount();
-										
-										return( "" + counts[0] );
-									}
-									
-									return( null );
-								}
-							};
+					ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_ALLBLOCKS, entry, null );
 							
 					entry.setViewTitleInfo( title_info );
 
@@ -491,6 +544,51 @@ public class MainMDISetup
 					return mdi.createEntry(builder, true);
 				});
 
+			// tags overview
+		
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_TAGS,
+				(mdientry,ds)->{
+					ViewTitleInfo2 title_info =
+							new ViewTitleInfo2()
+							{
+								TagManager tm = TagManagerFactory.getTagManager();
+
+								@Override
+								public Object
+								getTitleInfoProperty(
+									int propertyID)
+								{
+									if ( propertyID == TITLE_FACTORY_ID ){
+										
+										return( SIDEBAR_SECTION_TAGS );
+										
+									}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+										
+										int num = 0;
+										
+										for ( TagType tt: tm.getTagTypes()){
+											
+											num += tt.getTagCount();
+										}
+										
+										return( String.valueOf( num ));
+									}
+									
+									return( null );
+								}
+																
+								public VTIMdiHelper	
+								getLinkedMdiEntry()
+								{
+									return( mdientry );
+								}
+							};
+
+						
+					return( title_info );
+				});
+		
 		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_TAGS,
 				new MdiEntryCreationListener() {
 					@Override
@@ -505,36 +603,8 @@ public class MainMDISetup
 
 						TagManager tm = TagManagerFactory.getTagManager();
 
-						ViewTitleInfo2 title_info =
-							new ViewTitleInfo2()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-										
-										int num = 0;
-										
-										for ( TagType tt: tm.getTagTypes()){
-											
-											num += tt.getTagCount();
-										}
-										
-										return( String.valueOf( num ));
-									}
-									
-									return( null );
-								}
-								
-								public void titleInfoLinked(MultipleDocumentInterface mdi, MdiEntry mdiEntry){}
-								
-								public MdiEntry	getLinkedMdiEntry(){
-									return( entry );
-								}
-							};
-
+						ViewTitleInfo title_info = mdi.createViewTitleInfo(SIDEBAR_SECTION_TAGS, entry, null );
+						
 						entry.setViewTitleInfo( title_info );
 												
 						TagTypeListener ttl = 
@@ -602,6 +672,7 @@ public class MainMDISetup
 						return entry;
 					}
 				});
+		
 		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_TAG_DISCOVERY,
 				new MdiEntryCreationListener() {
 					@Override
@@ -615,7 +686,9 @@ public class MainMDISetup
 					}
 				});
 
-		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_CHAT,
+		if ( BuddyPluginUtils.isBetaChatEnabled()){
+			
+			mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_CHAT,
 				new MdiEntryCreationListener() {
 					@Override
 					public MdiEntry createMDiEntry(String id) {
@@ -645,24 +718,73 @@ public class MainMDISetup
 											
 										}else if ( propertyID == TITLE_INDICATOR_TEXT ){
 
-											int	num = 0;
+											int	num1 = 0;
+											int	num2 = 0;
 
-											for ( ChatInstance chat: bp.getChats()){
+											List<ChatInstance> chats = bp.getChats();
+											
+											for ( ChatInstance chat: chats){
 
+												if ( !chat.isInvisible()){
+													
+													num1++;
+												}
+												
 												if ( chat.getMessageOutstanding()){
 
-													num++;
+													num2++;
 												}
 											}
-
-											if ( num > 0 ){
-
-												return( String.valueOf( num ));
-
+											
+											if ( COConfigurationManager.getBooleanParameter( "chat.overview.mdi.show.total" )){
+												
+												return( num2 + " | " + num1 );
+												
 											}else{
-
-												return( null );
+												if ( num2 > 0 ){
+													
+													return( String.valueOf( num2 ));
+													
+												}else{
+													
+													return( null );
+												}
 											}
+										}else if ( propertyID == TITLE_INDICATOR_TEXT_TOOLTIP ){
+											
+											int waiting	= 0;
+											int	pub		= 0;
+											int	anon	= 0;
+
+											List<ChatInstance> chats = bp.getChats();
+											
+											for ( ChatInstance chat: chats){
+
+												if ( !chat.isInvisible()){
+													
+													if ( chat.getMessageOutstanding()){
+														
+														waiting++;
+													}
+													
+													if ( chat.isAnonymous()){
+
+														anon++;
+														
+													}else{
+														
+														pub++;
+													}
+												}
+											}
+											
+											return(
+												MessageText.getString( "TableColumn.header.chat.msg.out") + ": " + waiting + ", " +
+												MessageText.getString( "SpeedView.stats.total" ) + ": " + (pub+anon) + " (" +
+												MessageText.getString( "label.public" ) + ": " + pub + ", " +
+												MessageText.getString( "label.anon" ) + ": " + anon + ")");
+														
+											
 										}else if ( propertyID == TITLE_INDICATOR_COLOR){
 
 											for ( ChatInstance chat: bp.getChats()){
@@ -689,6 +811,47 @@ public class MainMDISetup
 
 						mdi_entry.setImageLeftID("image.sidebar.chat-overview");
 
+						String parentID = "sidebar." + MultipleDocumentInterface.SIDEBAR_SECTION_CHAT;
+
+						MenuManager menu_manager = pi.getUIManager().getMenuManager();
+						
+						List<MenuItem> mis = new ArrayList<>();
+						
+						
+						MenuItem mi = menu_manager.addMenuItem( parentID, "menu.show.total" );
+						mis.add( mi );
+						mi.setDisposeWithUIDetach(UIInstance.UIT_SWT);
+						mi.setStyle( MenuItem.STYLE_CHECK );
+						mi.setData( COConfigurationManager.getBooleanParameter( "chat.overview.mdi.show.total" ));
+						mi.addListener((menu,target)->{
+							COConfigurationManager.setParameter( "chat.overview.mdi.show.total", ((Boolean)menu.getData()).booleanValue());
+						});
+								
+						mi = menu_manager.addMenuItem( parentID, "chat.overview.mdi.sep" );
+						mis.add( mi );
+						mi.setDisposeWithUIDetach(UIInstance.UIT_SWT);
+						mi.setStyle( MenuItem.STYLE_SEPARATOR );
+						
+						mi = menu_manager.addMenuItem( parentID, "MainWindow.menu.view.configuration" );
+						mis.add( mi );
+						mi.setDisposeWithUIDetach(UIInstance.UIT_SWT);
+
+						mi.addListener(
+							new MenuItemListener()
+							{
+								@Override
+								public void
+								selected(
+									MenuItem menu, Object target )
+								{
+							      	 UIFunctions uif = UIFunctionsManager.getUIFunctions();
+
+							      	 if ( uif != null ){
+							      		 
+							      		 uif.getMDI().loadEntryByID( BuddyPlugin.VIEW_ID, true, false, FriendsView.DS_SELECT_CHAT_TAB );
+							      	 }
+								}
+							});
 								
 						final TimerEventPeriodic	timer =
 							SimpleTimer.addPeriodicEvent(
@@ -729,44 +892,110 @@ public class MainMDISetup
 						mdi_entry.addListener(
 							new MdiCloseListener() {
 
+								boolean can_close = false;
+								
+								@Override
+								public boolean 
+								midEntryCanClose(
+									MdiEntry entry, boolean userClosed)
+								{
+									if ( can_close || !userClosed ){
+										
+										return( true );
+									}
+									
+									String title 	= MessageText.getString( "message.confirm.sb.close.title" );
+									String text 	= MessageText.getString( "message.confirm.sb.close.text" );
+
+									MessageBoxShell prompter =
+										new MessageBoxShell(
+											title, text,
+											new String[]{
+												MessageText.getString("Button.cancel"),
+												MessageText.getString("Button.ok") }, 0 );
+
+									prompter.setAutoCloseInMS(0);
+
+									prompter.open((result)->{
+										
+										if ( result == 1 ){
+										
+											can_close = true;
+										
+											List<MdiEntry> kids = mdi.getChildrenOf( mdi_entry.getViewID());
+											
+											for ( MdiEntry k: kids ){
+												
+												mdi.closeEntry( k, false );
+											}
+											
+											mdi.closeEntry( mdi_entry, true );
+										}
+									});
+									
+									return false;
+								}
+								
 								@Override
 								public void
 								mdiEntryClosed(
 									MdiEntry entry, boolean userClosed)
 								{
 									timer.cancel();
+									
+									for ( MenuItem mi: mis ){
+										
+										mi.remove();
+									}
 								}
 							});
 
 						return mdi_entry;
 					}
 				});
+		}
+		
+			// archived downloads
+		
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_ARCHIVED_DOWNLOADS,
+				(mdientry,ds)->{
+					ViewTitleInfo vti =	new ViewTitleInfo()
+						{
+							com.biglybt.pif.download.DownloadManager download_manager = PluginInitializer.getDefaultInterface().getDownloadManager();
+						
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
 
-		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_ARCHIVED_DOWNLOADS,
+									return( SIDEBAR_SECTION_ARCHIVED_DOWNLOADS );
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+
+									int num = download_manager.getDownloadStubCount();
+
+									return( String.valueOf( num ) );
+								}
+
+
+								return null;
+							}
+						};	
+						
+					return( vti );
+				});
+		
+		mdi.registerEntry(SIDEBAR_SECTION_ARCHIVED_DOWNLOADS,
 				new MdiEntryCreationListener() {
 					@Override
 					public MdiEntry createMDiEntry(String id) {
 
-						final com.biglybt.pif.download.DownloadManager download_manager = PluginInitializer.getDefaultInterface().getDownloadManager();
+						com.biglybt.pif.download.DownloadManager download_manager = PluginInitializer.getDefaultInterface().getDownloadManager();
 
-						final ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-
-										int num = download_manager.getDownloadStubCount();
-
-										return( String.valueOf( num ) );
-									}
-
-									return null;
-								}
-							};
+						ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_ARCHIVED_DOWNLOADS, null, null );
 
 						MdiEntry entry = mdi.createEntryFromSkinRef(
 								SIDEBAR_HEADER_TRANSFERS,
@@ -899,42 +1128,56 @@ public class MainMDISetup
 
 			// download history
 
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_DOWNLOAD_HISTORY,
+				(mdientry,ds)->{
+					ViewTitleInfo vti =	new ViewTitleInfo()
+						{
+							DownloadHistoryManager history_manager = (DownloadHistoryManager) CoreFactory.getSingleton().getGlobalManager().getDownloadHistoryManager();
+
+						
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
+
+									return( SIDEBAR_SECTION_DOWNLOAD_HISTORY );
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+
+									if ( history_manager == null ){
+
+										return( null );
+
+									}else if ( history_manager.isEnabled()){
+
+										int num = history_manager.getHistoryCount();
+
+										return( String.valueOf( num ));
+
+									}else{
+
+										return( MessageText.getString( "label.disabled" ));
+									}
+								}
+
+								return null;
+							}
+						};	
+						
+					return( vti );
+				});
+		
 		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_DOWNLOAD_HISTORY,
 				new MdiEntryCreationListener() {
 					@Override
 					public MdiEntry createMDiEntry(String id) {
 
-						final DownloadHistoryManager history_manager = (DownloadHistoryManager) CoreFactory.getSingleton().getGlobalManager().getDownloadHistoryManager();
+						DownloadHistoryManager history_manager = (DownloadHistoryManager) CoreFactory.getSingleton().getGlobalManager().getDownloadHistoryManager();
 
-						final ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-
-										if ( history_manager == null ){
-
-											return( null );
-
-										}else if ( history_manager.isEnabled()){
-
-											int num = history_manager.getHistoryCount();
-
-											return( String.valueOf( num ));
-
-										}else{
-
-											return( MessageText.getString( "label.disabled" ));
-										}
-									}
-
-									return null;
-								}
-							};
+						ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_DOWNLOAD_HISTORY, null, null );
 
 						MdiEntry entry = mdi.createEntryFromSkinRef(
 								SIDEBAR_HEADER_TRANSFERS,
@@ -980,6 +1223,34 @@ public class MainMDISetup
 		
 		// all trackers
 
+	mdi.registerViewTitleInfoFactory(
+			SIDEBAR_SECTION_ALL_TRACKERS,
+			(mdientry,ds)->{
+				ViewTitleInfo vti =	new ViewTitleInfo()
+					{
+						AllTrackers	all_trackers = AllTrackersManager.getAllTrackers();
+					
+						@Override
+						public Object
+						getTitleInfoProperty(
+							int propertyID)
+						{
+							if ( propertyID == TITLE_FACTORY_ID ){
+
+								return( SIDEBAR_SECTION_ALL_TRACKERS );
+								
+							}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+
+								return( String.valueOf( all_trackers.getTrackerCount()));
+							}
+
+							return null;
+						}
+					};	
+					
+				return( vti );
+			});
+	
 	mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_ALL_TRACKERS,
 			new MdiEntryCreationListener() {
 				@Override
@@ -987,22 +1258,7 @@ public class MainMDISetup
 
 					AllTrackers	all_trackers = AllTrackersManager.getAllTrackers();
 					
-					final ViewTitleInfo title_info =
-						new ViewTitleInfo()
-						{
-							@Override
-							public Object
-							getTitleInfoProperty(
-								int propertyID)
-							{
-								if ( propertyID == TITLE_INDICATOR_TEXT ){
-
-									return( String.valueOf( all_trackers.getTrackerCount()));
-								}
-
-								return null;
-							}
-						};
+					ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_ALL_TRACKERS, null, null );
 
 					MdiEntry entry = mdi.createEntryFromSkinRef(
 							SIDEBAR_HEADER_TRANSFERS,
@@ -1062,6 +1318,49 @@ public class MainMDISetup
 					return entry;
 				});
 
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_MY_SHARES,
+				(mdientry,ds)->{
+					ViewTitleInfo title_info =
+						new ViewTitleInfo()
+						{
+							final ShareManager sm;
+							
+							{
+								ShareManager temp;
+								
+								try{
+									temp = CoreFactory.getSingleton().getPluginManager().getDefaultPluginInterface().getShareManager();
+									
+								}catch( Throwable e ){
+									
+									temp = null;
+								}
+								
+								sm = temp;
+							}
+						
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
+									
+									return( SIDEBAR_SECTION_MY_SHARES );
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+	
+									return( sm==null?null:String.valueOf( sm.getShareCount()));
+								}
+	
+								return null;
+							}
+						};
+							
+					return( title_info );
+				});
+		
 		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_MY_SHARES,
 				id -> {
 					final ShareManager sm;
@@ -1079,24 +1378,6 @@ public class MainMDISetup
 						
 						sm = temp;
 					}
-	
-					ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-
-										return( sm==null?null:String.valueOf( sm.getShareCount()));
-									}
-
-									return null;
-								}
-							};
 
 					UISWTViewBuilderCore builder = new UISWTViewBuilderCore(id, null,
 							MySharesView.class).setParentEntryID(
@@ -1104,6 +1385,8 @@ public class MainMDISetup
 											SB_Transfers.getSectionPosition(mdi, id));
 					MdiEntry entry = mdi.createEntry(builder, true);
 
+					ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_MY_SHARES, entry, null );
+					
 					entry.setViewTitleInfo( title_info );
 					
 					entry.setImageLeftID("image.sidebar.myshares");
@@ -1151,10 +1434,37 @@ public class MainMDISetup
 					return entry;
 				});
 
-		mdi.registerEntry(MultipleDocumentInterface.SIDEBAR_SECTION_MY_TRACKER,
+		TRHost trackerHost = CoreFactory.getSingleton().getTrackerHost();
+
+		mdi.registerViewTitleInfoFactory(
+				SIDEBAR_SECTION_MY_TRACKER,
+				(mdientry,ds)->{
+					ViewTitleInfo title_info =
+						new ViewTitleInfo()
+						{
+							@Override
+							public Object
+							getTitleInfoProperty(
+								int propertyID)
+							{
+								if ( propertyID == TITLE_FACTORY_ID ){
+									
+									return( SIDEBAR_SECTION_MY_TRACKER );
+									
+								}else if ( propertyID == TITLE_INDICATOR_TEXT ){
+	
+									return( String.valueOf( trackerHost.getTorrentCount()));
+								}
+	
+								return null;
+							}
+						};
+							
+					return( title_info );
+				});
+		
+		mdi.registerEntry(SIDEBAR_SECTION_MY_TRACKER,
 				id -> {
-					
-					TRHost trackerHost = CoreFactory.getSingleton().getTrackerHost();
 					
 					UISWTViewBuilderCore builder = new UISWTViewBuilderCore(id, null,
 							MyTrackerView.class).setParentEntryID(
@@ -1164,23 +1474,7 @@ public class MainMDISetup
 
 					entry.setImageLeftID("image.sidebar.mytracker");
 
-					ViewTitleInfo title_info =
-							new ViewTitleInfo()
-							{
-								
-								@Override
-								public Object
-								getTitleInfoProperty(
-									int propertyID)
-								{
-									if ( propertyID == TITLE_INDICATOR_TEXT ){
-
-										return( String.valueOf( trackerHost.getTorrentCount()));
-									}
-
-									return null;
-								}
-							};
+					ViewTitleInfo title_info = mdi.createViewTitleInfo( SIDEBAR_SECTION_MY_TRACKER, entry, null );
 					
 					entry.setViewTitleInfo( title_info );
 
@@ -1251,7 +1545,6 @@ public class MainMDISetup
 					return null;
 				});
 
-		PluginInterface pi = PluginInitializer.getDefaultInterface();
 		try {
 			if ( !COConfigurationManager.getBooleanParameter( "my.shares.view.auto.open.done", false )){
 				
@@ -1301,8 +1594,6 @@ public class MainMDISetup
 		try{
 			if ( !COConfigurationManager.getBooleanParameter( "my.tracker.view.auto.open.done", false )){
 	
-				// Load Tracker View on first host of file
-				TRHost trackerHost = CoreFactory.getSingleton().getTrackerHost();
 				trackerHostListener = new TRHostListener() {
 					boolean done = false;
 		
@@ -1364,17 +1655,19 @@ public class MainMDISetup
 				}
 			});
 
-			menuItem = uim.getMenuManager().addMenuItem(
-					MenuManager.MENU_MENUBAR, "chats.view.heading");
-			menuItem.setDisposeWithUIDetach(UIInstance.UIT_SWT);
-			menuItem.addListener(new MenuItemListener() {
-				@Override
-				public void selected(MenuItem menu, Object target) {
-					UIFunctionsManager.getUIFunctions().getMDI().showEntryByID(
-							MultipleDocumentInterface.SIDEBAR_SECTION_CHAT);
-				}
-			});
-
+			if ( BuddyPluginUtils.isBetaChatEnabled()){
+				menuItem = uim.getMenuManager().addMenuItem(
+						MenuManager.MENU_MENUBAR, "chats.view.heading");
+				menuItem.setDisposeWithUIDetach(UIInstance.UIT_SWT);
+				menuItem.addListener(new MenuItemListener() {
+					@Override
+					public void selected(MenuItem menu, Object target) {
+						UIFunctionsManager.getUIFunctions().getMDI().showEntryByID(
+								MultipleDocumentInterface.SIDEBAR_SECTION_CHAT);
+					}
+				});
+			}
+			
 			menuItem = uim.getMenuManager().addMenuItem(
 					MenuManager.MENU_MENUBAR, "archivedlsview.view.heading");
 			menuItem.setDisposeWithUIDetach(UIInstance.UIT_SWT);

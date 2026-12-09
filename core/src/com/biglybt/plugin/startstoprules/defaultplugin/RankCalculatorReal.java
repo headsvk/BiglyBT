@@ -30,6 +30,7 @@ import com.biglybt.core.download.DownloadManager;
 import com.biglybt.core.download.DownloadManagerState;
 import com.biglybt.core.download.DownloadManagerStateAttributeListener;
 import com.biglybt.core.internat.MessageText;
+import com.biglybt.core.peer.PEPeerManager;
 import com.biglybt.core.tag.Tag;
 import com.biglybt.core.tag.TagFeatureRateLimit;
 import com.biglybt.core.tag.TagType;
@@ -146,18 +147,42 @@ RankCalculatorReal
 
 	private static int iFirstPriorityIgnoreIdleMinutes;
 
-	private static long minTimeAlive;
+	protected static long minTimeAlive;
+	
+	private static long minTimeAliveWhenActive;
 
 	private static boolean bAutoStart0Peers;
 
 	private static int iTimed_MinSeedingTimeWithPeers;
-
+	private static int iTimed_MaxSeedingTimeWithPeers;
+	
 	// count x peers as a full copy, but..
 	private static int numPeersAsFullCopy;
 
 	// don't count x peers as a full copy if seeds below
 	private static int iFakeFullCopySeedStart;
 
+	private static void
+	checkConfigListener(
+		PluginConfig		config )
+	{
+		synchronized( RankCalculatorReal.class ){
+
+			if (configListener == null) {
+
+				configListener = new COConfigurationListener() {
+					@Override
+					public void configurationSaved() {
+						reloadConfigParams(config);
+					}
+				};
+
+				COConfigurationManager.addListener(configListener);
+				configListener.configurationSaved();
+			}
+		}
+	}
+	
 	//
 	// Class variables
 
@@ -214,6 +239,9 @@ RankCalculatorReal
 	private RankCalculatorSlotReserver	reservedSlot;
 	private long	lastActivationAnnounce;
 	
+	private long timedRotationSeedingStart;
+	private long timedRotationSeedingStartMinSeeding;
+	
 	private Map<Object,Object> userData;
 
 	/**
@@ -262,24 +290,7 @@ RankCalculatorReal
 				
 		setupTagData();
 		
-		try {
-			downloadData_this_mon.enter();
-
-			if (configListener == null) {
-
-				configListener = new COConfigurationListener() {
-					@Override
-					public void configurationSaved() {
-						reloadConfigParams(rules.plugin_config);
-					}
-				};
-
-				COConfigurationManager.addListener(configListener);
-				configListener.configurationSaved();
-			}
-		} finally {
-			downloadData_this_mon.exit();
-		}
+		checkConfigListener( rules.plugin_config );
 	}
 
 	@Override
@@ -322,6 +333,7 @@ RankCalculatorReal
 		iRankTypeSeedFallback = cfg.getUnsafeIntParameter("StartStopManager_iRankTypeSeedFallback");
 		bPreferLargerSwarms = cfg.getUnsafeBooleanParameter("StartStopManager_bPreferLargerSwarms");
 		minTimeAlive = cfg.getUnsafeIntParameter("StartStopManager_iMinSeedingTime") * 1000;
+		minTimeAliveWhenActive = cfg.getUnsafeIntParameter("StartStopManager_iMinSeedingTimeWhenActive") * 1000;
 		bAutoStart0Peers = cfg.getUnsafeBooleanParameter("StartStopManager_bAutoStart0Peers");
 
 		// Ignore torrent if seed count is at least..
@@ -346,6 +358,7 @@ RankCalculatorReal
 		iFirstPriorityIgnoreIdleMinutes = cfg.getUnsafeIntParameter("StartStopManager_iFirstPriority_ignoreIdleMinutes");
 		
 		iTimed_MinSeedingTimeWithPeers = cfg.getUnsafeIntParameter("StartStopManager_iTimed_MinSeedingTimeWithPeers") * 1000;
+		iTimed_MaxSeedingTimeWithPeers = cfg.getUnsafeIntParameter("StartStopManager_iTimed_MaxSeedingTimeWithPeers") * 1000;
 	}
 
 	/** Sort first by SeedingRank Descending, then by Position Ascending.
@@ -558,26 +571,35 @@ RankCalculatorReal
 		dl.initialize();
 	}
 	public void
-	start()
+	start(
+		String		reason )
 	
 		throws DownloadException
 	{
+		dl.setStartReason( reason );
+		
 		dl.start();
 	}
 	
 	public void
-	restart()
+	restart(
+		String		reason )
 	
 		throws DownloadException
 	{
+		dl.setStartReason( reason );
+		
 		dl.restart();
 	}
 	
 	public void
-	stopAndQueue()
+	stopAndQueue(
+		String reason )
 		
 		throws DownloadException
 	{
+		dl.setQueueReason(reason);
+		
 		dl.stopAndQueue();
 	}
 	
@@ -735,8 +757,34 @@ RankCalculatorReal
 	 *
 	 * @return true: actively downloading
 	 */
+	
+	@Override
 	public boolean 
-	getActivelyDownloading() 
+	getActivelyDownloading()
+	{
+		TagFeatureRateLimit dl_limits[] = tagsWithDLLimits;
+		
+		int minSpeed = minSpeedForActiveDL;
+		
+		if ( dl_limits != NO_TAG_LIMITS ){
+			
+			for ( TagFeatureRateLimit l: dl_limits ){
+				
+				int min = l.getMinActiveDownloadingSpeed();
+				
+				if ( min >= 0 ){
+					
+					minSpeed = Math.min( minSpeed, min );
+				}
+			}
+		}
+		
+		return( getActivelyDownloading( minSpeed ));
+	}
+	
+	private boolean 
+	getActivelyDownloading(
+		int		minSpeed )
 	{
 		boolean bIsActive = false;
 		DownloadStats stats = dl.getStats();
@@ -754,7 +802,7 @@ RankCalculatorReal
 			
 			long nowMono = SystemTime.getMonotonousTime();
 
-			bIsActive = (stats.getDownloadAverage() >= minSpeedForActiveDL);
+			bIsActive = (stats.getDownloadAverage() >= minSpeed );
 
 			if ( !bIsActive ){
 				
@@ -828,6 +876,44 @@ RankCalculatorReal
 		return bActivelyDownloading;
 	}
 
+	@Override
+	public long 
+	getMinTimeSeedingMillis()
+	{
+		long result = minTimeAlive;
+		
+		PEPeerManager pm = core_dm.getPeerManager();
+		
+		if ( pm != null ){
+			
+			long time_diff = minTimeAliveWhenActive - minTimeAlive;
+			
+			if ( time_diff > 0 ){
+				
+				double global_up	= core_dm.getGlobalManager().getStats().getSmoothedSendRate();
+				
+				double dm_up		= pm.getStats().getSmoothedDataSendRate();
+				
+				if ( global_up > 0 && dm_up > 0 ){
+					
+					double up_diff = global_up - dm_up;
+					
+					if ( up_diff <= 0 ){
+						
+						result += time_diff;
+						
+					}else{
+						
+						double ratio = dm_up/global_up;
+						
+						result += (long)( time_diff*ratio );				
+					}
+				}
+			}
+		}
+		
+		return( result );
+	}
 	/**
 	 * Retrieves whether the torrent is "actively" seeding
 	 *
@@ -968,7 +1054,8 @@ RankCalculatorReal
 								lims.add( t );
 							}
 						}else{
-							if ( t.getMaxActiveDownloads() > 0 ){
+							if (	t.getMaxActiveDownloads() > 0 ||
+									t.getMinActiveDownloadingSpeed() >= 0 ){
 							
 								lims.add( t );
 							}
@@ -978,10 +1065,10 @@ RankCalculatorReal
 				
 				if ( comp ){
 					tagsWithDLLimits = NO_TAG_LIMITS;
-					tagsWithCDLimits = lims.toArray( new TagFeatureRateLimit[lims.size()] );
+					tagsWithCDLimits = lims.isEmpty()?NO_TAG_LIMITS:lims.toArray( new TagFeatureRateLimit[lims.size()] );
 	
 				}else{
-					tagsWithDLLimits = lims.toArray( new TagFeatureRateLimit[lims.size()] );
+					tagsWithDLLimits = lims.isEmpty()?NO_TAG_LIMITS:lims.toArray( new TagFeatureRateLimit[lims.size()] );
 					tagsWithCDLimits = NO_TAG_LIMITS;
 				}
 			}
@@ -1262,18 +1349,73 @@ RankCalculatorReal
 						|| state == Download.ST_WAITING || state == Download.ST_PREPARING) {
 					// force sort to top
 					long lMsElapsed = 0;
-					long lMsTimeToSeedFor = minTimeAlive;
+					long lMsTimeToSeedFor = getMinTimeSeedingMillis();
 					if (state == Download.ST_SEEDING && !dl.isForceStart()) {
-						lMsElapsed = (SystemTime.getCurrentTime() - stats
-								.getTimeStartedSeeding());
+						long seedingStart = stats.getTimeStartedSeeding();
+						lMsElapsed = (SystemTime.getCurrentTime() - seedingStart );
 						if (iTimed_MinSeedingTimeWithPeers > 0) {
-	  					PeerManager peerManager = dl.getPeerManager();
-	  					if (peerManager != null) {
-	  						int connectedLeechers = peerManager.getStats().getConnectedLeechers();
-	  						if (connectedLeechers > 0) {
-	  							lMsTimeToSeedFor = iTimed_MinSeedingTimeWithPeers;
-	  						}
-	  					}
+							
+								// THIS IS ALL IN TWO PLACES HERE
+							
+		  					PeerManager peerManager = dl.getPeerManager();
+		  					if (peerManager != null) {
+		  						int connectedLeechers = peerManager.getStats().getConnectedLeechers();
+		  						if (connectedLeechers > 0) {
+		  							lMsTimeToSeedFor = iTimed_MinSeedingTimeWithPeers;
+		  							
+		  							String trDebug = null;
+		  							
+		  							if (rules.bDebugLog){
+		  								trDebug = "  Timed Rotation: connected peers, min seeding set to " + (lMsTimeToSeedFor/1000);
+		  							}
+		  							
+		  							if ( iTimed_MaxSeedingTimeWithPeers > iTimed_MinSeedingTimeWithPeers && lastModifiedScrapeResultPeers > 0 ){
+		  							
+		  								if ( lastModifiedScrapeResultSeeds == 0 ){
+		  									
+		  									lMsTimeToSeedFor = iTimed_MaxSeedingTimeWithPeers;
+		  									
+		  									if (rules.bDebugLog){
+				  								trDebug = "  Timed Rotation: connected peers, max seeding set and no seeds, min seeding set to " + (lMsTimeToSeedFor/1000);
+				  							}
+		  								}else{
+		  									
+		  									float psRatio = (float)lastModifiedScrapeResultPeers/lastModifiedScrapeResultSeeds;
+		  										
+		  									long diff = iTimed_MaxSeedingTimeWithPeers -  iTimed_MinSeedingTimeWithPeers;
+		  									
+		  									lMsTimeToSeedFor += diff - ( diff / ( 1.0 + psRatio ));
+		  										
+		  									if (rules.bDebugLog){
+					  							trDebug = "  Timed Rotation: connected peers, max seeding set and SP ratio of " + psRatio + ", min seeding set to " + (lMsTimeToSeedFor/1000);
+		  									}
+		  								}
+		  							}
+		  							
+		  								// to preventing jumping around we only increase the seeding period
+		  							
+		  							if ( timedRotationSeedingStart == seedingStart ){
+		  							
+		  								long max = Math.max( lMsTimeToSeedFor, timedRotationSeedingStartMinSeeding );
+		  								
+		  								if ( max > lMsTimeToSeedFor ){
+		  									
+		  									trDebug += "; updated to existing max of " + ( max/1000);
+		  								}
+		  								
+		  								lMsTimeToSeedFor = max; 
+		  							}else{
+		  								
+		  								timedRotationSeedingStart = seedingStart;
+		  							}
+		  							
+		  							timedRotationSeedingStartMinSeeding = lMsTimeToSeedFor;
+		  							
+		  							if (rules.bDebugLog){
+		  								sExplainSR += trDebug + "\n";
+		  							}
+		  						}
+		  					}
 						}
 					}
 	
@@ -1456,16 +1598,43 @@ RankCalculatorReal
 	
 			DownloadManagerState dm_state = core_dm.getDownloadState();
 			
-			if ( 	( dm_state.getTransientFlags() & 
+			long tFlags = dm_state.getTransientFlags();
+			
+			if ( 	( tFlags & 
 						( 	DownloadManagerState.TRANSIENT_FLAG_FRIEND_FP | 
 							DownloadManagerState.TRANSIENT_FLAG_TAG_FP )) != 0 ){
 				
-				if (rules.bDebugLog)
-					sExplainFP += "Is FP: Friend(s) have interest or Tag is FP\n";
+				if (rules.bDebugLog){
+					
+					boolean f_fp = ( tFlags & DownloadManagerState.TRANSIENT_FLAG_FRIEND_FP ) != 0;
+					boolean t_fp = ( tFlags & DownloadManagerState.TRANSIENT_FLAG_TAG_FP ) != 0;
+					
+					String str = "";
+					
+					if ( f_fp ){
+						str = "Friend(s) have interest";
+						if ( t_fp ){
+							str += " and Tag(s) are FP";
+						}
+					}else{
+						str = "Tag(s) are FP";
+					}
+					
+					sExplainFP += "Is FP: " + str + "\n";
+				}
 				
 				return( true );
 			}
 			
+			if (( tFlags & DownloadManagerState.TRANSIENT_FLAG_TAG_NOT_FP ) != 0 ){
+
+				if (rules.bDebugLog){
+					sExplainFP += "Not FP: Tag is Not FP\n";
+				}
+				
+				return( false );
+			}
+				
 			if (!dl.isPersistent()) {
 				if (rules.bDebugLog)
 					sExplainFP += "Not FP: Download not persistent\n";
@@ -2070,26 +2239,52 @@ RankCalculatorReal
 				if (iRankType == StartStopRulesDefaultPlugin.RANK_TIMED) {
 					//sText += "" + sr + " ";
 					if (sr > DefaultRankCalculator.SR_TIMED_QUEUED_ENDS_AT) {
-						long timeStarted = dl.getStats().getTimeStartedSeeding();
+						long seedingStart = dl.getStats().getTimeStartedSeeding();
 						long timeLeft;
 
-						long lMsTimeToSeedFor = minTimeAlive;
+						long lMsTimeToSeedFor = getMinTimeSeedingMillis();
 						if (iTimed_MinSeedingTimeWithPeers > 0) {
-	  					PeerManager peerManager = dl.getPeerManager();
-	  					if (peerManager != null) {
-	  						int connectedLeechers = peerManager.getStats().getConnectedLeechers();
-	  						if (connectedLeechers > 0) {
-	  							lMsTimeToSeedFor = iTimed_MinSeedingTimeWithPeers;
-	  						}
-	  					}
+							
+		  					PeerManager peerManager = dl.getPeerManager();
+		  					
+		  					if (peerManager != null) {
+		  						
+		  						int connectedLeechers = peerManager.getStats().getConnectedLeechers();
+		  						
+		  						if (connectedLeechers > 0) {
+		  							
+		  							lMsTimeToSeedFor = iTimed_MinSeedingTimeWithPeers;
+		  							
+		  							if ( iTimed_MaxSeedingTimeWithPeers > iTimed_MinSeedingTimeWithPeers && lastModifiedScrapeResultPeers > 0 ){
+			  							
+		  								if ( lastModifiedScrapeResultSeeds == 0 ){
+		  									
+		  									lMsTimeToSeedFor = iTimed_MaxSeedingTimeWithPeers;
+		  									
+		  								}else{
+		  									
+		  									float psRatio = (float)lastModifiedScrapeResultPeers/lastModifiedScrapeResultSeeds;
+
+		  									long diff = iTimed_MaxSeedingTimeWithPeers -  iTimed_MinSeedingTimeWithPeers;
+		  									
+		  									lMsTimeToSeedFor += diff - ( diff / ( 1.0 + psRatio ));
+		  								}
+		  							}
+		  							
+		 							if ( timedRotationSeedingStart == seedingStart ){
+			  							
+		  								lMsTimeToSeedFor = Math.max( lMsTimeToSeedFor, timedRotationSeedingStartMinSeeding );
+		 							}
+		  						}
+		  					}
 						}
 
 						if (dl.isForceStart())
 							timeLeft = Constants.CRAPPY_INFINITY_AS_INT;
-						else if (timeStarted <= 0)
+						else if (seedingStart <= 0)
 							timeLeft = lMsTimeToSeedFor;
 						else
-							timeLeft = (lMsTimeToSeedFor - (SystemTime.getCurrentTime() - timeStarted));
+							timeLeft = (lMsTimeToSeedFor - (SystemTime.getCurrentTime() - seedingStart));
 
 						sText += TimeFormatter.format(timeLeft / 1000);
 					} else if (sr > 0) {
@@ -2122,7 +2317,13 @@ RankCalculatorReal
 				sText = "ERR" + sr;
 			}
 			// Add a Star if it's before minTimeAlive
-			if (SystemTime.getCurrentTime() - dl.getStats().getTimeStartedSeeding() < minTimeAlive){
+			
+			long seedingTime = SystemTime.getCurrentTime() - dl.getStats().getTimeStartedSeeding();
+			
+			long minSeedingTime = getMinTimeSeedingMillis();
+			
+			if ( seedingTime < minSeedingTime){
+				
 				if ( verbose ){
 				
 					sText = "< " + MessageText.getString( "ConfigView.label.minSeedingTime" ) + "; " + sText;

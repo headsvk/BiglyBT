@@ -160,6 +160,7 @@ BuddyPluginNetwork
 	private AESemaphore						pd_queue_sem	= new AESemaphore( "BuddyPlugin:persistDispatch");
 	private AEThread2						pd_thread;
 
+	private volatile boolean closing;
 
 	protected
 	BuddyPluginNetwork(
@@ -977,6 +978,8 @@ BuddyPluginNetwork
 	{
 		logMessage( null, "Closing down" );
 
+		closing = true;
+		
 		List<BuddyPluginBuddy>	buddies = getAllBuddies();
 
 		synchronized( this ){
@@ -1327,7 +1330,7 @@ BuddyPluginNetwork
 					
 					if ( authorised && !buddy.isAuthorised()){
 
-						log( buddy, "Buddy " + buddy.getString() + ": no authorised" );
+						log( buddy, "Buddy " + buddy.getString() + ": now authorised" );
 
 						buddy.setAuthorised( true );
 
@@ -1385,7 +1388,7 @@ BuddyPluginNetwork
 			}
 		}
 		
-		return( addBuddy( key, SUBSYSTEM_AZ2, true, true ));
+		return( addBuddy( key, SUBSYSTEM_AZ2, false, true ));
 	}
 	
 	protected void
@@ -1520,7 +1523,7 @@ BuddyPluginNetwork
 				{
 					tick_count++;
 
-					if ( !plugin.isClassicEnabled()){
+					if ( closing || !plugin.isClassicEnabled()){
 
 						return;
 					}
@@ -2448,6 +2451,13 @@ BuddyPluginNetwork
 										{
 										}
 		
+										@Override
+										public void 
+										setupComplete(
+											long	added_time )
+										{
+										}
+										
 										@Override
 										public void
 										reportContributor(

@@ -28,6 +28,7 @@ import java.util.regex.PatternSyntaxException;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.events.*;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.*;
@@ -107,7 +108,7 @@ BasicPluginViewImpl
 				isCreated = false;
 				break;
 
-			case UISWTViewEvent.TYPE_FOCUSGAINED:
+			case UISWTViewEvent.TYPE_SHOWN:
 		   	String	text = model.getLogArea().getText().trim();
 
 		   	if (log != null && !log.isDisposed()) {
@@ -117,7 +118,7 @@ BasicPluginViewImpl
 		   	}
 				break;
 
-			case UISWTViewEvent.TYPE_FOCUSLOST:
+			case UISWTViewEvent.TYPE_HIDDEN:
 		   	if (log != null && !log.isDisposed()) {
 		   		log.setText("");
 		   	}
@@ -332,20 +333,18 @@ BasicPluginViewImpl
     	{
     		@Override
 		    public void modifyText(ModifyEvent e) {
-    			String newExpression = inclText.getText();
-    			if (newExpression.length() == 0)
-    				inclusionFilter = null;
-    			else
-    			{
-    				try
-    				{
-    					inclusionFilter = Pattern.compile(newExpression, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE );
-    					inclText.setBackground(null);
-    				} catch (PatternSyntaxException e1)
-    				{
-    					inclText.setBackground(Colors.colorErrorBG);
-    				}
-    			}
+				String newExpression = inclText.getText();
+				Color bg = null;
+				if (newExpression.length() == 0){
+					inclusionFilter = null;
+				}else{
+					try{
+						inclusionFilter = Pattern.compile(newExpression, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE );
+					}catch (PatternSyntaxException e1){
+						bg = Colors.colorErrorBG;
+					}
+				}
+				Utils.setSkinnedBackground(inclText,bg);
     		}
     	});
 
@@ -365,20 +364,18 @@ BasicPluginViewImpl
     	{
     		@Override
 		    public void modifyText(ModifyEvent e) {
-    			String newExpression = exclText.getText();
-    			if (newExpression.length() == 0)
-    				exclusionFilter = null;
-    			else
-    			{
-    				try
-    				{
-    					exclusionFilter = Pattern.compile(newExpression, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-    					exclText.setBackground(null);
-    				} catch (PatternSyntaxException e1)
-    				{
-    					exclText.setBackground(Colors.colorErrorBG);
-    				}
-    			}
+				String newExpression = exclText.getText();
+				Color bg = null;
+				if (newExpression.length() == 0){
+					exclusionFilter = null;
+				}else{
+					try{
+						exclusionFilter = Pattern.compile(newExpression, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE );
+					}catch (PatternSyntaxException e1){
+						bg = Colors.colorErrorBG;
+					}
+				}
+				Utils.setSkinnedBackground(exclText,bg);
     		}
     	});
 

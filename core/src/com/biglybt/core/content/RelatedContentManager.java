@@ -23,11 +23,13 @@ package com.biglybt.core.content;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -123,7 +125,8 @@ RelatedContentManager
 	private static final String	CONFIG_FILE 				= "rcm.config";
 	private static final String	PERSIST_DEL_FILE 			= "rcmx.config";
 
-	private static final String	CONFIG_TOTAL_UNREAD	= "rcm.numunread.cache";
+	private static final String	CONFIG_TOTAL_UNREAD			= "rcm.numunread.cache";
+	private static final String	CONFIG_USE_TORRENT_NAMES	= "rcm.use.torrent.names";
 
 	private static RelatedContentManager	singleton;
 	private static Core core;
@@ -216,7 +219,8 @@ RelatedContentManager
 	
 	private int		max_search_level;
 	private int		max_results;
-
+	private boolean	use_torrent_names;
+	
 	private boolean		global_filter_active_only;
 	
 	private AtomicInteger	temporary_space = new AtomicInteger();
@@ -301,6 +305,7 @@ RelatedContentManager
 					"rcm.max_results",
 					"rcm.global.filter.active_only",
 					"rcm.use.bigly.dht",
+					CONFIG_USE_TORRENT_NAMES,
 				},
 				new ParameterListener()
 				{
@@ -315,6 +320,9 @@ RelatedContentManager
 						max_results		 	= COConfigurationManager.getIntParameter( "rcm.max_results", 500 );
 						
 						global_filter_active_only	= COConfigurationManager.getBooleanParameter( "rcm.global.filter.active_only", false );
+						
+						use_torrent_names = COConfigurationManager.getBooleanParameter( CONFIG_USE_TORRENT_NAMES, false );
+
 					}
 				});
 
@@ -398,117 +406,124 @@ RelatedContentManager
 				public void
 				initializationComplete()
 				{
-					if ( !persist ){
-
-						deleteRelatedContent();
-					}
-
-					try{
-						PluginInterface dht_pi =
-							plugin_interface.getPluginManager().getPluginInterfaceByClass(
-										DHTPlugin.class );
-
-						if ( dht_pi != null ){
-
-							DHTPlugin dp = (DHTPlugin)dht_pi.getPlugin();
-
-							public_dht_plugin = dp;
-																												
-							RelatedContentSearcher public_searcher = new RelatedContentSearcher( RelatedContentManager.this, main_transfer_type, public_dht_plugin, true );
-													
-							searchers.add( public_searcher );
-
-							if ( dp.isEnabled()){
-								
-								public_dht_plugin_bigly = dp.getDHTPlugin( DHTPlugin.NW_BIGLYBT_MAIN );
+					AEThread2.createAndStartDaemon( 
+						"rcm.delay.init",
+						()->{
+							try{
+								if ( !persist ){
 									
-								RelatedContentSearcher bigly_searcher = new RelatedContentSearcher( RelatedContentManager.this, bigly_transfer_type, public_dht_plugin_bigly, true );
-								
-								searchers.add( bigly_searcher );
-							}
+									deleteRelatedContent();
+								}
 
-							DownloadManager dm = plugin_interface.getDownloadManager();
-
-							Download[] downloads = dm.getDownloads();
-
-							addDownloads( downloads, true );
-
-							dm.addListener(
-								new DownloadManagerListener()
-								{
-									@Override
-									public void
-									downloadAdded(
-										Download	download )
-									{
-										addDownloads( new Download[]{ download }, false );
-									}
-
-									@Override
-									public void
-									downloadRemoved(
-										Download	download )
-									{
-									}
-								},
-								false );
-
-							SimpleTimer.addPeriodicEvent(
-								"RCM:publisher",
-								TIMER_PERIOD,
-								new TimerEventPerformer()
-								{
-									private int	tick_count;
-
-									@Override
-									public void
-									perform(
-										TimerEvent event )
-									{
-										tick_count++;
-
-										if ( tick_count == 1 || tick_count % I2P_SEARCHER_CHECK_TICKS == 0 ){
-
-											checkI2PSearcher( false );
+								PluginInterface dht_pi =
+									plugin_interface.getPluginManager().getPluginInterfaceByClass(
+												DHTPlugin.class );
+		
+								if ( dht_pi != null ){
+		
+									DHTPlugin dp = (DHTPlugin)dht_pi.getPlugin();
+		
+									public_dht_plugin = dp;
+											
+									if ( dp != null ){
+										
+										RelatedContentSearcher public_searcher = new RelatedContentSearcher( RelatedContentManager.this, main_transfer_type, dp, true );
+																
+										searchers.add( public_searcher );
+			
+										if ( dp.isEnabled()){
+											
+											public_dht_plugin_bigly = dp.getDHTPlugin( DHTPlugin.NW_BIGLYBT_MAIN );
+												
+											RelatedContentSearcher bigly_searcher = new RelatedContentSearcher( RelatedContentManager.this, bigly_transfer_type, public_dht_plugin_bigly, true );
+											
+											searchers.add( bigly_searcher );
 										}
-
-										if ( enabled ){
-
-											if ( tick_count >= INITIAL_PUBLISH_TICKS ){
-
-												if ( tick_count % ( public_dht_plugin.isSleeping()?PUBLISH_SLEEPING_CHECK_TICKS:PUBLISH_CHECK_TICKS) == 0 ){
-
-													publish();
+									}
+									
+									DownloadManager dm = plugin_interface.getDownloadManager();
+		
+									Download[] downloads = dm.getDownloads();
+		
+									addDownloads( downloads, true );
+		
+									dm.addListener(
+										new DownloadManagerListener()
+										{
+											@Override
+											public void
+											downloadAdded(
+												Download	download )
+											{
+												addDownloads( new Download[]{ download }, false );
+											}
+		
+											@Override
+											public void
+											downloadRemoved(
+												Download	download )
+											{
+											}
+										},
+										false );
+		
+									SimpleTimer.addPeriodicEvent(
+										"RCM:publisher",
+										TIMER_PERIOD,
+										new TimerEventPerformer()
+										{
+											private int	tick_count;
+		
+											@Override
+											public void
+											perform(
+												TimerEvent event )
+											{
+												tick_count++;
+		
+												if ( tick_count == 1 || tick_count % I2P_SEARCHER_CHECK_TICKS == 0 ){
+		
+													checkI2PSearcher( false );
 												}
-
-												if ( tick_count % SECONDARY_LOOKUP_TICKS == 0 ){
-
-													secondaryLookup();
+		
+												if ( enabled ){
+		
+													if ( tick_count >= INITIAL_PUBLISH_TICKS ){
+		
+														if ( tick_count % ( public_dht_plugin.isSleeping()?PUBLISH_SLEEPING_CHECK_TICKS:PUBLISH_CHECK_TICKS) == 0 ){
+		
+															publish();
+														}
+		
+														if ( tick_count % SECONDARY_LOOKUP_TICKS == 0 ){
+		
+															secondaryLookup();
+														}
+		
+														if ( tick_count % REPUBLISH_TICKS == 0 ){
+		
+															republish();
+														}
+		
+														if ( tick_count % CONFIG_SAVE_CHECK_TICKS == 0 ){
+		
+															saveRelatedContent( tick_count, false );
+														}
+													}
 												}
-
-												if ( tick_count % REPUBLISH_TICKS == 0 ){
-
-													republish();
-												}
-
-												if ( tick_count % CONFIG_SAVE_CHECK_TICKS == 0 ){
-
-													saveRelatedContent( tick_count, false );
+		
+												for ( RelatedContentSearcher searcher: searchers ){
+		
+													searcher.timerTick( enabled, tick_count );
 												}
 											}
-										}
-
-										for ( RelatedContentSearcher searcher: searchers ){
-
-											searcher.timerTick( enabled, tick_count );
-										}
-									}
-								});
-						}
-					}finally{
-
-						initialisation_complete_sem.releaseForever();
-					}
+										});
+								}
+							}finally{
+		
+								initialisation_complete_sem.releaseForever();
+							}
+						});
 				}
 
 				@Override
@@ -671,8 +686,19 @@ RelatedContentManager
 		COConfigurationManager.setParameter( "rcm.global.filter.active_only", b );
 	}
 		
+	public void
+	setUseTorrentNames(
+		boolean	b )
+	{
+		COConfigurationManager.setParameter( CONFIG_USE_TORRENT_NAMES, b );
+	}
 
-
+	public boolean
+	getUseTorrentNames()
+	{
+		return( use_torrent_names );
+	}
+	
 	private DHTPluginBasicInterface
 	selectDHT(
 		byte		networks,
@@ -842,7 +868,7 @@ RelatedContentManager
 								version,
 								hash,
 								hash,
-								download.getName(),
+								download.getName( use_torrent_names ),
 								(int)rand,
 								torrent.isPrivate()?StringInterner.intern(torrent.getAnnounceURL().getHost()):null,
 								keys[0],
@@ -1348,6 +1374,8 @@ RelatedContentManager
 
 		final Set<String>	my_tags = new HashSet<>();
 
+		ReentrantLock my_tags_lock = new ReentrantLock();
+		
 		try{
 			if ( from_download != null ){
 
@@ -1366,8 +1394,6 @@ RelatedContentManager
 			
 			Debug.out(e);
 		}
-
-		Set<String>	my_tags_original = new HashSet<>( my_tags );
 		
 		long	size = to_info.getSize();
 
@@ -1396,6 +1422,8 @@ RelatedContentManager
 					private int		hits;
 
 					private Set<String>	entries = new HashSet<>();
+
+					private Set<String>	my_tags_original = new HashSet<>( my_tags );
 
 					private Set<String>	discovered_tags = new HashSet<>();
 					
@@ -1439,7 +1467,8 @@ RelatedContentManager
 
 										for ( String tag: r_tags ){
 
-											synchronized( my_tags ){
+											try{
+												my_tags_lock.lock();
 
 												my_tags.remove( tag );
 												
@@ -1447,6 +1476,9 @@ RelatedContentManager
 													
 													discovered_tags.add( tag );
 												}
+											}finally{
+												
+												my_tags_lock.unlock();
 											}
 										}
 									}
@@ -1481,8 +1513,9 @@ RelatedContentManager
 					{
 						if ( from_download != null ){
 							
-							synchronized( my_tags ){
-							
+							try{
+								my_tags_lock.lock();
+						
 								if ( !discovered_tags.isEmpty()){
 									
 									Set<String> interesting = new HashSet<>();
@@ -1525,6 +1558,9 @@ RelatedContentManager
 										}
 									}
 								}
+							}finally{
+								
+								my_tags_lock.unlock();
 							}
 						}
 							// if we have something to say prioritise it somewhat
@@ -3134,32 +3170,40 @@ RelatedContentManager
 
 						byte[] from_hash = to_info.getRelatedToHash();
 
-						ArrayList<DownloadInfo> links = content_cache.related_content_map.get( from_hash );
-
-						if ( links == null ){
-
-							links = new ArrayList<>(1);
-
-							content_cache.related_content_map.put( from_hash, links );
-						}
-
-						links.add( target_info );
-
-						links.trimToSize();
-
-						target_info.setPublic( content_cache );
-
-						if ( secondary_lookups.size() < SECONDARY_LOOKUP_CACHE_MAX ){
-
-							byte[]	hash 	= target_info.getHash();
-							int		level	= target_info.getLevel();
-
-							if ( hash != null && level < max_search_level ){
-
-								secondary_lookups.add( new SecondaryLookup( hash, level, target_info.getNetworksInternal()));
+							// if we are importing content then related hash will be null
+						
+						if ( from_hash != null ){
+							
+							ArrayList<DownloadInfo> links = content_cache.related_content_map.get( from_hash );
+	
+							if ( links == null ){
+	
+								links = new ArrayList<>(1);
+	
+								content_cache.related_content_map.put( from_hash, links );
 							}
+	
+							links.add( target_info );
+	
+							links.trimToSize();
+	
+							target_info.setPublic( content_cache );
+	
+							if ( secondary_lookups.size() < SECONDARY_LOOKUP_CACHE_MAX ){
+	
+								byte[]	hash 	= target_info.getHash();
+								int		level	= target_info.getLevel();
+	
+								if ( hash != null && level < max_search_level ){
+	
+									secondary_lookups.add( new SecondaryLookup( hash, level, target_info.getNetworksInternal()));
+								}
+							}
+						}else{
+							
+							target_info.setPublic( content_cache );
 						}
-
+						
 						new_content = true;
 
 					}else{
@@ -4055,6 +4099,72 @@ RelatedContentManager
 		}
 	}
 
+	public void
+	exportToFile(
+		File		file )
+	{
+		try{
+			Map<String,Object>	root = new HashMap<>();
+			
+			List<Map> list = new ArrayList<>();
+			
+			root.put( "content", list );
+			
+			synchronized( rcm_lock ){
+	
+				ContentCache	content_cache = loadRelatedContent();
+	
+				Collection<DownloadInfo> content = content_cache.related_content.values();
+			
+				for ( DownloadInfo c: content ){
+				
+					Map<String,Object> map = serialiseDI( c, null );
+					
+					list.add( map );
+				}
+			}
+			
+			String json = BEncoder.encodeToJSON( root );
+			
+			FileUtil.writeStringAsFile( file, json );
+	
+		}catch( Throwable e ){
+			
+			Debug.out( e );
+		}
+	}
+	
+	public void
+	importFromFile(
+		File		file )
+	{
+		try{
+			String json = FileUtil.readFileAsString( file, -1 );
+			
+			Map<String,Object> map = BDecoder.decodeFromJSON( json );
+			
+			List<Map> list = (List<Map>)map.get( "content" );
+			
+			synchronized( rcm_lock ){
+				
+				ContentCache	content_cache = loadRelatedContent();
+
+				for ( Map m: list ){
+					
+					DownloadInfo di = deserialiseDI( m, content_cache );
+					
+					if ( di != null ){
+						
+						analyseResponse( di, null );
+					}
+				}
+			}
+		}catch( Throwable e ){
+			
+			Debug.out( e );
+		}
+	}
+	
 	void
 	deleteRelatedContent()
 	{
@@ -4180,6 +4290,8 @@ RelatedContentManager
 
 				Set<String>	ws_domains = new HashSet<>();
 
+				/*
+				 * never really used these so let's stop wasting time getting them
 				List getright = BDecoder.decodeStrings( getURLList( to_torrent, "url-list" ));
 				List webseeds = BDecoder.decodeStrings( getURLList( to_torrent, "httpseeds" ));
 
@@ -4198,7 +4310,8 @@ RelatedContentManager
 						}
 					}
 				}
-
+				*/
+				
 				ws_keys = domainsToArray( ws_domains, 3 );
 			}
 		}catch( Throwable e ){

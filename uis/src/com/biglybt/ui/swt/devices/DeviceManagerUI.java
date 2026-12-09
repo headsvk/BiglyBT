@@ -2790,7 +2790,7 @@ DeviceManagerUI
 				return;
 			}
 
-			DeviceView view = new DeviceView( parent, device );
+			DeviceView view = new DeviceView( new_di, parent, device );
 
 			new_di.setView( view );
 
@@ -2867,7 +2867,8 @@ DeviceManagerUI
 								
 				entry = mdi.createEntry(builder, false);
 
-				entry.setExpanded(true);
+				// not sure why we were auto expanding this, leads to config keys being created for expanded state that is then not deleted...
+				// entry.setExpanded(true);
 			}
 
 			entry.setDatasource( device );
@@ -4584,7 +4585,7 @@ DeviceManagerUI
 
 			Label label = new Label( composite, SWT.NULL );
 
-			label.setText( "Nothing to show for " + parent.getTitle());
+			label.setText( MessageText.getString( "label.nothing.to.show.for", new String[]{ parent.getTitle() }));
 
 			label.setLayoutData( data );
 		}
@@ -4602,16 +4603,19 @@ DeviceManagerUI
 		extends UISWTViewMultiInstance
 		implements ViewTitleInfo
 	{
+		private final deviceItem		item;
 		private final String			parent_key;
 		private final Device			device;
 
 		private int 		last_indicator;
 
 		public 
-		DeviceView(			
+		DeviceView(		
+			deviceItem		_item,
 			String			_parent_key,
 			Device			_device )
 		{
+			item		= _item;
 			parent_key 	= _parent_key;
 			device		= _device;
 		}
@@ -4671,6 +4675,7 @@ DeviceManagerUI
 	  									ImageLoader.getInstance().getUrlImage(id, new ImageDownloaderListener() {
 	  										@Override
 	  										public void imageDownloaded(Image image, String key, boolean returnedImmediately) {
+	  											item.getMdiEntry().setImageLeftID( key );
 	  											ViewTitleInfoManager.refreshTitleInfo( DeviceView.this );
 	  										}	
 	  									});
@@ -4818,10 +4823,10 @@ DeviceManagerUI
 				composite.setLayout( layout );
 
 				Label  ms_label = new Label( composite, SWT.NULL );
-				ms_label.setText( "Media Server: " + device.getName());
+				ms_label.setText( MessageText.getString( "label.media.server" ) + ": " + device.getName());
 
 				final Button refresh = new Button( composite, SWT.PUSH );
-				refresh.setText( "Refresh" );
+				refresh.setText( MessageText.getString("button.refresh" ));
 
 				final StyledText   info =
 					new StyledText(composite, SWT.BORDER | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL)
@@ -5275,7 +5280,7 @@ DeviceManagerUI
 
 								final DeviceContentDirectory cd = (DeviceContentDirectory)device;
 
-								final List<URL> endpoints = cd.getControlURLs();
+								final List<URL> endpoints = cd.getControlURLs( true );
 
 								if ( endpoints == null || endpoints.size() == 0 ){
 
@@ -5589,7 +5594,7 @@ DeviceManagerUI
 
 				Label label = new Label( composite, SWT.NULL );
 
-				label.setText( "Nothing to show for " + device.getName());
+				label.setText( MessageText.getString( "label.nothing.to.show.for", new String[]{ device.getName() }));
 
 				label.setLayoutData( new GridData( GridData.FILL_HORIZONTAL ));
 			}
