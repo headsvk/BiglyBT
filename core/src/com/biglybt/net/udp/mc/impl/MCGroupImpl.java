@@ -279,6 +279,43 @@ MCGroupImpl
 		return( ipv6 );
 	}
 
+	/**
+	 * With "Enforce Bind IP" on, use only interfaces that hold a current bind
+	 * address. Otherwise LAN multicast (instance discovery, UPnP SSDP) goes out
+	 * on every interface: with the bind set to a VPN interface that means the
+	 * physical network, VPN up or down. When the bind interface is missing the
+	 * bind address is localhost, so nothing is sent.
+	 */
+	private static boolean
+	blockedByEnforcedBind(
+		NetworkAdmin	network_admin,
+		InetAddress		ni_address )
+	{
+		if ( !COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_ENFORCE_BIND_IP )){
+
+			return( false );
+		}
+
+		InetAddress[] binds = network_admin.getAllBindAddresses( false );
+
+		if ( binds.length == 0 ){
+
+				// no bind configured
+
+			return( false );
+		}
+
+		for ( InetAddress bind: binds ){
+
+			if ( bind.equals( ni_address )){
+
+				return( false );
+			}
+		}
+
+		return( true );
+	}
+
 	private void
 	processNetworkInterfaces(
 		boolean		start_of_day )
@@ -354,7 +391,7 @@ MCGroupImpl
 							continue;
 						}
 						
-						if ( network_admin.isIgnoredBindAddress( ni_address )){
+						if ( network_admin.isIgnoredBindAddress( ni_address ) || blockedByEnforcedBind( network_admin, ni_address )){
 							
 							continue;
 						}
@@ -710,7 +747,7 @@ MCGroupImpl
 						continue;
 					}
 					
-					if ( network_admin.isIgnoredBindAddress( ni_address )){
+					if ( network_admin.isIgnoredBindAddress( ni_address ) || blockedByEnforcedBind( network_admin, ni_address )){
 						
 						continue;
 					}
@@ -856,7 +893,7 @@ MCGroupImpl
 						continue;
 					}
 					
-					if ( network_admin.isIgnoredBindAddress( ni_address )){
+					if ( network_admin.isIgnoredBindAddress( ni_address ) || blockedByEnforcedBind( network_admin, ni_address )){
 						
 						continue;
 					}
