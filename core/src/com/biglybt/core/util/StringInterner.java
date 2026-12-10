@@ -1160,9 +1160,46 @@ StringInterner
 			}
 			
 			File file = original_file;
-			
+
 			while( file != null ){
-								
+
+				String path = file.getPath();
+
+				if ( path != null && path.startsWith( "content://" )){
+
+						// Android content URI (SAF): getName()/getParentFile() walk the
+						// document tree and give document names, which can't be joined back
+						// into the URI. Split the URI string itself, the same way a String
+						// path is split above, so toString() returns it unchanged and
+						// FileKey(file) equals FileKey(file.toString()).
+
+					int pos = path.length();
+
+					while( pos >= 0 ){
+
+						int next = path.lastIndexOf( File.separator, pos-1 );
+
+						String name = next < 0 ? path.substring( 0, pos ) : path.substring( next+1, pos );
+
+						hc += name.hashCode();
+
+						if ( l == null ){
+
+							l = new ArrayList<>( 10 );
+
+							l.add( is_dir?intern( name ):name );
+
+						}else{
+
+							l.add( intern( name ));
+						}
+
+						pos = next;
+					}
+
+					break;
+				}
+
 				String name = file.getName();
 						
 				if ( name == null ){
