@@ -171,9 +171,18 @@ SESecurityManagerImpl
 		keystore_name 		= FileUtil.getUserFile(SESecurityManager.SSL_KEYS).getAbsolutePath();
 		truststore_name 	= FileUtil.getUserFile(SESecurityManager.SSL_CERTS).getAbsolutePath();
 
-		System.setProperty( "javax.net.ssl.trustStore", truststore_name );
+		if ( !Constants.isAndroid ){
 
-		System.setProperty( "javax.net.ssl.trustStorePassword", SESecurityManager.SSL_PASSWORD );
+				// On Android this would make the default SSLContext (Conscrypt honours
+				// the property) trust only our store, which has no CAs there (no
+				// java.home cacerts to seed it): every HTTPS fetch failed with "Trust
+				// anchor for certification path not found". Leave the default on the
+				// system CAs; trustAnchors() adds them where we build our own.
+
+			System.setProperty( "javax.net.ssl.trustStore", truststore_name );
+
+			System.setProperty( "javax.net.ssl.trustStorePassword", SESecurityManager.SSL_PASSWORD );
+		}
 
 
 		installAuthenticator();
@@ -888,6 +897,59 @@ SESecurityManagerImpl
 		return( SESecurityManagerBC.createSelfSignedCertificate( this, alias, cert_dn, strength ));
 	}
 
+	/**
+	 * The trust anchors for a trust manager built from our trust store. On
+	 * Android the store holds only certificates the user accepted (it can't be
+	 * seeded from cacerts), so add the system CAs, in memory only: the store file
+	 * keeps just the user's certificates and the system set stays current.
+	 */
+	private KeyStore
+	trustAnchors(
+		KeyStore	stored )
+
+		throws Exception
+	{
+		if ( !Constants.isAndroid ){
+
+			return( stored );
+		}
+
+		KeyStore merged = KeyStore.getInstance( KEYSTORE_TYPE );
+
+		merged.load( null, null );
+
+		try{
+			KeyStore system = KeyStore.getInstance( "AndroidCAStore" );
+
+			system.load( null, null );
+
+			for ( String alias: Collections.list( system.aliases())){
+
+				Certificate cert = system.getCertificate( alias );
+
+				if ( cert != null ){
+
+					merged.setCertificateEntry( alias, cert );
+				}
+			}
+		}catch( Throwable e ){
+
+			Debug.out( "Can't load the system CA certificates", e );
+		}
+
+		for ( String alias: Collections.list( stored.aliases())){
+
+			Certificate cert = stored.getCertificate( alias );
+
+			if ( cert != null ){
+
+				merged.setCertificateEntry( "user:" + alias, cert );
+			}
+		}
+
+		return( merged );
+	}
+
 	public TrustManagerFactory
 	getTrustManagerFactory()
 	{
@@ -896,7 +958,7 @@ SESecurityManagerImpl
 
 			TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 
-			tmf.init(keystore);
+			tmf.init( trustAnchors( keystore ));
 
 			return( tmf );
 
@@ -916,7 +978,7 @@ SESecurityManagerImpl
 
 			TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 
-			tmf.init(keystore);
+			tmf.init( trustAnchors( keystore ));
 
 			SSLContext ctx = SSLContext.getInstance("SSL");
 
@@ -1675,7 +1737,7 @@ SESecurityManagerImpl
 
 			TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 
-			tmf.init(keystore);
+			tmf.init( trustAnchors( keystore ));
 
 			SSLContext ctx = SSLContext.getInstance("SSL");
 
