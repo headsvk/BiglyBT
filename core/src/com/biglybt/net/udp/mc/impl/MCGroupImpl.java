@@ -19,6 +19,7 @@
 
 package com.biglybt.net.udp.mc.impl;
 
+import java.io.Closeable;
 import java.net.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
@@ -183,6 +184,17 @@ MCGroupImpl
 
 	private Map<String,MulticastSocket>		socket_cache = new HashMap<>();
 
+		// listen sockets per "interface/address", so that they can be closed when
+		// the address goes away or "Enforce Bind IP" excludes it
+
+	private final Map<String,List<Closeable>>	open_sockets = new HashMap<>();
+
+		// with "Enforce Bind IP" on: subnets of the interfaces that hold a bind
+		// address and of those that don't (empty otherwise)
+
+	private volatile List<InterfaceAddress>	allowed_subnets	= Collections.emptyList();
+	private volatile List<InterfaceAddress>	blocked_subnets	= Collections.emptyList();
+
 	private
 	MCGroupImpl(
 		MCGroupAdapter		_adapter,
@@ -206,6 +218,22 @@ MCGroupImpl
 			group_address = new InetSocketAddress( ia, 0 );
 
 			processNetworkInterfaces( true );
+
+				// redo the checks when the interfaces or the bind change (VPN up or
+				// down), not only on the timer
+
+			network_admin.addPropertyChangeListener(
+				(property)->{
+					if ( 	property.equals( NetworkAdmin.PR_NETWORK_INTERFACES ) ||
+							property.equals( NetworkAdmin.PR_DEFAULT_BIND_ADDRESS )){
+
+						recheckNetworkInterfaces();
+					}
+				});
+
+			COConfigurationManager.addParameterListener(
+				ConfigKeys.Connection.BCFG_ENFORCE_BIND_IP,
+				(name)->recheckNetworkInterfaces());
 
 			SimpleTimer.addPeriodicEvent(
 				"MCGroup:refresher",
@@ -231,6 +259,27 @@ MCGroupImpl
 
 			throw( new MCGroupException( "Failed to initialise MCGroup", e ));
 		}
+	}
+
+	private void
+	recheckNetworkInterfaces()
+	{
+		async_dispatcher.dispatch(
+			new AERunnable()
+			{
+				@Override
+				public void
+				runSupport()
+				{
+					try{
+						processNetworkInterfaces( false );
+
+					}catch( Throwable e ){
+
+						log( e );
+					}
+				}
+			});
 	}
 
 	private void
@@ -291,9 +340,20 @@ MCGroupImpl
 		NetworkAdmin	network_admin,
 		InetAddress		ni_address )
 	{
+		return( blockedByEnforcedBind( getEnforcedBinds( network_admin ), ni_address ));
+	}
+
+	/**
+	 * @return the bind addresses if "Enforce Bind IP" is on and a bind is
+	 * configured, null otherwise
+	 */
+	private static Set<InetAddress>
+	getEnforcedBinds(
+		NetworkAdmin	network_admin )
+	{
 		if ( !COConfigurationManager.getBooleanParameter( ConfigKeys.Connection.BCFG_ENFORCE_BIND_IP )){
 
-			return( false );
+			return( null );
 		}
 
 		InetAddress[] binds = network_admin.getAllBindAddresses( false );
@@ -302,18 +362,102 @@ MCGroupImpl
 
 				// no bind configured
 
+			return( null );
+		}
+
+		return( new HashSet<>( Arrays.asList( binds )));
+	}
+
+	private static boolean
+	blockedByEnforcedBind(
+		Set<InetAddress>	enforced_binds,
+		InetAddress			ni_address )
+	{
+		return( enforced_binds != null && !enforced_binds.contains( ni_address ));
+	}
+
+	private static boolean
+	inSubnet(
+		InterfaceAddress	subnet,
+		InetAddress			address )
+	{
+		byte[]	net		= subnet.getAddress().getAddress();
+		byte[]	addr	= address.getAddress();
+
+		if ( net.length != addr.length ){
+
 			return( false );
 		}
 
-		for ( InetAddress bind: binds ){
+		int	prefix = subnet.getNetworkPrefixLength();
 
-			if ( bind.equals( ni_address )){
+		for ( int i=0; i<net.length && prefix > 0; i++, prefix -= 8 ){
+
+			int	mask = prefix >= 8 ? 0xff : ( 0xff << ( 8 - prefix )) & 0xff;
+
+			if ((( net[i] ^ addr[i] ) & mask ) != 0 ){
 
 				return( false );
 			}
 		}
 
 		return( true );
+	}
+
+	private static boolean
+	inAnySubnet(
+		List<InterfaceAddress>	subnets,
+		InetAddress				address )
+	{
+		for ( InterfaceAddress subnet: subnets ){
+
+			if ( inSubnet( subnet, address )){
+
+				return( true );
+			}
+		}
+
+		return( false );
+	}
+
+	/**
+	 * With "Enforce Bind IP" on: true if the address is on the network of an
+	 * interface without a bind address (such as the LAN, with the bind set to a
+	 * VPN). The group sockets bound to the wildcard address can still receive
+	 * such packets; don't take them in and don't reply to them.
+	 */
+	private boolean
+	onBlockedSubnet(
+		InetAddress		address )
+	{
+		List<InterfaceAddress>	blocked = blocked_subnets;
+
+		if ( address == null || blocked.isEmpty()){
+
+			return( false );
+		}
+
+		return( inAnySubnet( blocked, address ) && !inAnySubnet( allowed_subnets, address ));
+	}
+
+	private void
+	addOpenSocket(
+		String		ni_name,
+		InetAddress	ni_address,
+		Closeable	socket )
+	{
+		String	key = ni_name + "/" + ni_address.getHostAddress();
+
+		List<Closeable> list = open_sockets.get( key );
+
+		if ( list == null ){
+
+			list = new ArrayList<>();
+
+			open_sockets.put( key, list );
+		}
+
+		list.add( socket );
 	}
 
 	private void
@@ -326,13 +470,42 @@ MCGroupImpl
 
 		Map<String,NetworkInterface>			changed_interfaces	= new HashMap<>();
 
+		Set<InetAddress>	enforced_binds = getEnforcedBinds( network_admin );
+
+		List<InterfaceAddress>	new_allowed	= new ArrayList<>();
+		List<InterfaceAddress>	new_blocked	= new ArrayList<>();
+
+		List<Closeable>		to_close	= new ArrayList<>();
+
 		try{
 			this_mon.enter();
 
 			List<NetworkInterface>	x = NetUtils.getNetworkInterfaces();
 
 			for ( final NetworkInterface network_interface: x ){
-				
+
+				if ( enforced_binds != null ){
+
+					for ( InterfaceAddress ia: network_interface.getInterfaceAddresses()){
+
+						InetAddress a = ia.getAddress();
+
+						if ( a == null || a.isLoopbackAddress()){
+
+							continue;
+						}
+
+						if ( blockedByEnforcedBind( enforced_binds, a )){
+
+							new_blocked.add( ia );
+
+						}else{
+
+							new_allowed.add( ia );
+						}
+					}
+				}
+
 				if ( ( ignore_v4 && !ipv6 ) || ( ignore_v6 && ipv6 )){
 					
 					continue;
@@ -356,6 +529,20 @@ MCGroupImpl
 				while( ni_addresses.hasMoreElements()){
 
 					final InetAddress ni_address = ni_addresses.nextElement();
+
+						// "Enforce Bind IP": only the addresses that are bind addresses,
+						// IPv4 and IPv6. Not registering it also stops and closes the
+						// listeners from before the bind changed
+
+					if ( blockedByEnforcedBind( enforced_binds, ni_address )){
+
+						if ( start_of_day ){
+
+							trace( "ignoring " + ni_address + ", interface " + ni_name + ": not a bind address (Enforce Bind IP)" );
+						}
+
+						continue;
+					}
 
 					new_address_set.add( ni_address );
 
@@ -391,7 +578,7 @@ MCGroupImpl
 							continue;
 						}
 						
-						if ( network_admin.isIgnoredBindAddress( ni_address ) || blockedByEnforcedBind( network_admin, ni_address )){
+						if ( network_admin.isIgnoredBindAddress( ni_address )){
 							
 							continue;
 						}
@@ -459,6 +646,8 @@ MCGroupImpl
 							
 							mc_channel.configureBlocking( false );
 							
+							addOpenSocket( ni_name, ni_address, mc_channel );
+
 							SelectorListener listener = new SelectorListener( network_interface, ni_address, mc_channel, true );
 								
 							if ( ipv6 ){
@@ -507,6 +696,8 @@ MCGroupImpl
 								// note that false ENABLES loopback mode which is what we want
 	
 							mc_sock.setLoopbackMode(false);
+
+							addOpenSocket( ni_name, ni_address, mc_sock );
 	
 							Runtime.getRuntime().addShutdownHook(
 									new AEThread("MCGroup:VMShutdown")
@@ -563,6 +754,8 @@ MCGroupImpl
 							
 							control_channel.configureBlocking( false );
 							
+							addOpenSocket( ni_name, ni_address, control_channel );
+
 							SelectorListener listener = new SelectorListener( network_interface, ni_address, control_channel, false );
 								
 							if ( ipv6 ){
@@ -593,6 +786,8 @@ MCGroupImpl
 								// System.out.println( "local port = " + control_port );
 							}
 	
+							addOpenSocket( ni_name, ni_address, control_socket );
+
 							new AEThread2( "MCGroup:CtrlListener - " + ni_address, true )
 								{
 									@Override
@@ -614,7 +809,67 @@ MCGroupImpl
 
 			current_registrations	= new_registrations;
 
+			allowed_subnets	= new_allowed;
+			blocked_subnets	= new_blocked;
+
+				// close the sockets of addresses no longer registered (gone, or
+				// excluded by "Enforce Bind IP"); their listeners stop as well
+
+			Iterator<Map.Entry<String,List<Closeable>>> it = open_sockets.entrySet().iterator();
+
+			while( it.hasNext()){
+
+				Map.Entry<String,List<Closeable>> entry = it.next();
+
+				String	key = entry.getKey();
+
+				int	pos = key.lastIndexOf( '/' );
+
+				Set<InetAddress> addresses = new_registrations.get( key.substring( 0, pos ));
+
+				boolean	keep = false;
+
+				if ( addresses != null ){
+
+					for ( InetAddress a: addresses ){
+
+						if ( a.getHostAddress().equals( key.substring( pos+1 ))){
+
+							keep = true;
+
+							break;
+						}
+					}
+				}
+
+				if ( !keep ){
+
+					to_close.addAll( entry.getValue());
+
+					it.remove();
+				}
+			}
+
 			this_mon.exit();
+		}
+
+		for ( Closeable socket: to_close ){
+
+			try{
+				if ( socket instanceof DatagramChannel ){
+
+					( ipv6?v6_selector:v4_selector ).cancel((DatagramChannel)socket );
+				}
+
+				socket.close();
+
+			}catch( Throwable e ){
+			}
+		}
+
+		if ( !to_close.isEmpty()){
+
+			trace( "group = " + group_address + ": closed " + to_close.size() + " sockets of removed addresses" );
 		}
 
 		for ( NetworkInterface ni: changed_interfaces.values()){
@@ -1152,6 +1407,11 @@ MCGroupImpl
 		InetAddress			local_address,
 	    DatagramPacket		packet )
 	{
+		if ( onBlockedSubnet( packet.getAddress())){
+
+			return;
+		}
+
 		byte[]	data 	= packet.getData();
 		int		len		= packet.getLength();
 
@@ -1192,6 +1452,11 @@ MCGroupImpl
 		ByteBuffer			buffer,
 		InetSocketAddress	remote )
 	{
+		if ( remote == null || onBlockedSubnet( remote.getAddress())){
+
+			return;
+		}
+
 		byte[]	data 	= buffer.array();
 		int		len		= buffer.position();
 
@@ -1233,6 +1498,13 @@ MCGroupImpl
 
 		throws MCGroupException
 	{
+		if ( onBlockedSubnet( address.getAddress())){
+
+				// "Enforce Bind IP" and the member is on a network we don't use
+
+			return;
+		}
+
 		DatagramSocket	reply_socket	= null;
 
 		/*
